@@ -11,7 +11,7 @@ export function createSky(time) {
     uniforms: { clouds: { value: cloudTexture() }, sun: { value: SUN }, time, haze: { value: new THREE.Color(HAZE) } },
     vertexShader: `
       varying vec3 dir;
-      void main() { dir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      void main() { dir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.99999; }`,
     fragmentShader: `
       uniform sampler2D clouds; uniform vec3 sun; uniform float time; uniform vec3 haze;
       varying vec3 dir;
@@ -33,7 +33,7 @@ export function createSky(time) {
         #include <colorspace_fragment>
       }`,
   }));
-  mesh.renderOrder = -10;
+  mesh.renderOrder = 5; // utoljára, így csak a szabadon maradt képpontokra számol
   mesh.frustumCulled = false;
   return mesh;
 }

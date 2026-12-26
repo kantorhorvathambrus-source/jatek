@@ -14,10 +14,13 @@ const debug = params.get('debug') === '1';
 // ?world=test: csak a megadott pálya látszik a menüben. ?quality=0..3: rögzített minőség.
 const wanted = WORLDS.filter((w) => w.id === params.get('world'));
 const worlds = wanted.length ? wanted : WORLDS.filter((w) => !w.hidden);
-const forced = ['0', '1', '2', '3'].includes(params.get('quality')) ? Number(params.get('quality')) : null;
+const forced = ['0', '1', '2', '3'].includes(params.get('quality')) ? Number(params.get('quality')) : params.has('shot') ? 0 : null;
+// ?shot=1..6: rögzített kameraállás, kijelzők nélkül, a grafikai fázisok összehasonlításához.
+const shotIndex = Number(params.get('shot')) - 1;
+let shotFrames = 0;
 const canvas = document.getElementById('game');
 
-// Állapotok: menu, loading, playing, respawning, paused, finished
+// Állapotok: menu, loading, playing, respawning, paused, finished, shot
 let state = 'menu';
 let resumeTo = 'playing';
 let world = null;
@@ -69,7 +72,7 @@ async function start(chosen) {
     entry = chosen;
     ui.loading(true);
     await new Promise((done) => setTimeout(done, 50)); // a felirat kirajzolásához
-    world = await World.load(entry, scene, physics);
+    world = await World.load(entry, scene, physics, renderer);
     player = new Player(scene, physics, { shadows: !!world.shadows });
     renderer.toneMapping = world.toneMapping ?? THREE.NoToneMapping;
     renderer.toneMappingExposure = world.exposure ?? 1;
@@ -100,6 +103,18 @@ function restart() {
   setState('playing');
   player.render(1, 0);
   follow.snap(player.view);
+}
+
+// A képhez a figura futás közben áll meg, minden más mozdulatlan.
+async function showShot() {
+  await start(worlds[0]);
+  const s = world?.shots?.[shotIndex];
+  if (!s) return;
+  setState('shot');
+  quality.reset();
+  document.body.classList.add('shot');
+  player.spawn(s.player);
+  for (let i = 0; i < 12; i++) player.render(1, 1 / 60);
 }
 
 function pause() {
@@ -204,6 +219,13 @@ function frame(now) {
     if (world.vista !== undefined) follow.vista(player.view, finishedFor, world.vista);
     world.render(1, now, player.view, follow.camera);
   }
+  if (state === 'shot') {
+    if (++shotFrames > 3) return; // állókép: nem kell folyton újrarajzolni
+    const s = world.shots[shotIndex];
+    follow.camera.position.set(...s.eye);
+    follow.camera.lookAt(...s.look);
+    world.render(1, world.shotTime, player.view, follow.camera);
+  }
   ui.hud({
     time: raceTime, energy: player.energy, items: world.taken.size, total: world.pickups.length,
     next: world.next, checkpoints: world.checkpoints.length,
@@ -266,3 +288,4 @@ if (debug) {
 
 ui.show('menu');
 requestAnimationFrame(frame);
+if (shotIndex >= 0) showShot();

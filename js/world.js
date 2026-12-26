@@ -13,12 +13,14 @@ export const WORLDS = [
 
 // Betölt egy pályát, és kezeli a közös részeit: kapuk, tárgyak, energia mentése.
 export class World {
-  static async load(entry, scene, physics) {
+  static async load(entry, scene, physics, renderer) {
     const { createWorld } = await entry.load();
-    return new World(entry, createWorld(), scene, physics);
+    const def = createWorld();
+    await def.preload?.();
+    return new World(entry, def, scene, physics, renderer);
   }
 
-  constructor(entry, def, scene, physics) {
+  constructor(entry, def, scene, physics, renderer) {
     this.id = entry.id;
     this.name = entry.name;
     this.def = def;
@@ -29,7 +31,7 @@ export class World {
 
     this.obstacles = new Obstacles(this.root, physics);
     physics.heightAt = (x, z) => def.getHeightAt(x, z);
-    const info = def.init({ root: this.root, obstacles: this.obstacles, physics });
+    const info = def.init({ root: this.root, obstacles: this.obstacles, physics, renderer });
     this.obstacles.build();
     Object.assign(this, info); // start, checkpoints, goal, pickups, colors és a többi, lásd CLAUDE.md
 

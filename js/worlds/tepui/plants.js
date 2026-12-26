@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GeoBuilder, tube, matrix } from '../../gfx/geo.js';
 import { atlasUV } from '../../gfx/textures.js';
-import { noise, rng, smoothstep, lerp } from '../../gfx/noise.js';
+import { noise, rng, smoothstep } from '../../gfx/noise.js';
+import { bakeImpostors, impostorMaterial, DITHER } from './impostor.js';
 
 // Növényfajok. Mindegyik egyetlen geometria, amelyet InstancedMesh sokszoroz.
 const dark = new THREE.Color(), light = new THREE.Color();
@@ -187,78 +188,194 @@ function canopy() { // távoli lombkorona: olcsó, púpos félgömb
   return b.build();
 }
 
-const SPECIES = { broadTree, umbrellaTree, columnTree, blossomTree, palm, fern, bush, grass, liana, canopy };
-// Ennél távolabb a kis növények úgysem látszanak, ezért ki sem rajzoljuk őket.
-const RANGE = { grass: 30, fern: 42, bush: 65, liana: 75 };
-const SHADOW = new Set(['broadTree', 'palm']);
+const SPECIES = { broadTree, umbrellaTree, columnTree, blossomTree, palm, bush, fern, grass, liana, canopy };
+const TREE = { near: 31, band: 4, range: Infinity, impostor: true, shadow: true };
+// near: eddig teljes alak, utána band méteren át tűnik át impostorba (vagy zsugorodik el);
+// range: ennél távolabb egyáltalán nem rajzoljuk ki.
+const LOD = {
+  broadTree: TREE, umbrellaTree: TREE, columnTree: TREE, blossomTree: TREE, palm: TREE,
+  bush: { near: 18, band: 4, range: 130, impostor: true },
+  fern: { near: 15, band: 4, range: 62, impostor: true },
+  grass: { near: 20, band: 8, range: 28 },
+  liana: { near: 115, band: 15, range: 130 },
+  canopy: { near: Infinity, band: 1, range: Infinity },
+};
+const SHADOW_RANGE = 17;
+const STEP = 1.5, TURN = 0.05, MARGIN = 3; // ennyi elmozdulás után válogat újra, ekkora ráhagyással
 
+const leafWind = /* glsl */`
+  #include <begin_vertex>
+  #ifdef USE_INSTANCING
+    vec3 root = instanceMatrix[3].xyz;
+  #else
+    vec3 root = vec3(0.0);
+  #endif
+  float phase = root.x * 0.21 + root.z * 0.17;
+  transformed.x += aWind * 0.22 * (sin(uTime * 1.3 + phase) + 0.4 * sin(uTime * 3.1 + phase * 2.0 + position.y));
+  transformed.z += aWind * 0.16 * cos(uTime * 1.1 + phase + position.x * 0.5);
+  vFade = smoothstep(uBand.x, uBand.y, length(cameraPosition - root));
+  #ifdef SHRINK
+    transformed *= 1.0 - vFade; // a kis növény a láthatár szélén a földbe húzódik
+  #endif`;
+
+// Az összes növény. Fajonként egy InstancedMesh a közeli alakoknak, és egyetlen közös a
+// távoli impostoroknak. Hogy ki melyikbe kerül, azt a kamera helye szerint válogatja szét,
+// és ami a képen kívül esik vagy takarásban van, az egyikbe sem.
 export class Plants {
   constructor(root, atlas) {
     this.root = root;
+    this.atlas = atlas;
     this.time = { value: 0 };
-    this.lists = new Map();
-    this.meshes = [];
-    this.material = new THREE.MeshLambertMaterial({ map: atlas, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide });
-    this.material.onBeforeCompile = (s) => {
-      s.uniforms.uTime = this.time;
-      s.vertexShader = `attribute float aWind;\nuniform float uTime;\n${s.vertexShader}`.replace('#include <begin_vertex>', `
-        #include <begin_vertex>
-        #ifdef USE_INSTANCING
-          float phase = instanceMatrix[3].x * 0.21 + instanceMatrix[3].z * 0.17;
-        #else
-          float phase = 0.0;
-        #endif
-        transformed.x += aWind * 0.22 * (sin(uTime * 1.3 + phase) + 0.4 * sin(uTime * 3.1 + phase * 2.0 + position.y));
-        transformed.z += aWind * 0.16 * cos(uTime * 1.1 + phase + position.x * 0.5);`);
-      // A levelek hátoldala ugyanolyan fényt kap, különben a fele fekete lenne.
-      s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', `
-        float faceDirection = 1.0;
-        vec3 normal = normalize( vNormal );
-        vec3 nonPerturbedNormal = normal;`);
-    };
+    this.lists = {};
+    this.density = 1;
+    this.shadows = true;
+    this.last = null;
+    this.frustum = new THREE.Frustum();
+    this.sphere = new THREE.Sphere();
+    this.view = new THREE.Matrix4();
   }
 
-  // zone: a pálya egy része; zónánként külön mesh, hogy a nem látható kimaradjon.
-  put(zone, kind, x, y, z, scale, tint, o = {}) {
-    const key = `${zone}|${kind}`;
-    if (!this.lists.has(key)) this.lists.set(key, []);
-    this.lists.get(key).push({ m: matrix(x, y, z, { yaw: o.yaw ?? x * 13.7 + z * 7.1, pitch: o.pitch, sx: scale, sy: o.sy ?? scale, sz: scale }), tint });
+  // plateau: { y, inner } – hegytetőn álló növény: a tető magassága és távolsága a peremtől
+  put(kind, x, y, z, scale, tint, o = {}) {
+    (this.lists[kind] ??= []).push({
+      m: matrix(x, y, z, { yaw: o.yaw ?? x * 13.7 + z * 7.1, sx: scale, sy: o.sy ?? scale, sz: scale }),
+      x, y, z, size: Math.max(scale, o.sy ?? scale), tint, plateau: o.plateau,
+    });
   }
 
-  build() {
-    const geos = {}, rand = rng(99), color = new THREE.Color();
-    for (const [key, list] of this.lists) {
-      const kind = key.split('|')[1];
-      geos[kind] ??= SPECIES[kind]();
-      // Véletlen sorrend: így a darabszám csökkentése egyenletesen ritkít.
-      for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
-      const mesh = new THREE.InstancedMesh(geos[kind], this.material, list.length);
-      list.forEach((p, i) => { mesh.setMatrixAt(i, p.m); mesh.setColorAt(i, color.setRGB(...p.tint)); });
-      mesh.computeBoundingSphere();
-      mesh.name = key;
-      mesh.userData = { full: list.length, thin: kind !== 'canopy', tree: SHADOW.has(kind), range: RANGE[kind] ?? Infinity };
+  build(renderer) {
+    const rand = rng(99), geos = {};
+    for (const kind of Object.keys(SPECIES)) geos[kind] = SPECIES[kind]();
+    const far = Object.keys(LOD).filter((k) => LOD[k].impostor);
+    this.baked = bakeImpostors(renderer, Object.fromEntries(far.map((k) => [k, geos[k]])), this.atlas);
+
+    const instanced = (geometry, material, max) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, max);
+      mesh.setColorAt(0, new THREE.Color());
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false; // darabonként válogatjuk
+      mesh.count = 0;
       this.root.add(mesh);
-      this.meshes.push(mesh);
+      return mesh;
+    };
+    this.kinds = Object.entries(this.lists).map(([kind, list]) => {
+      const lod = LOD[kind], g = geos[kind];
+      g.computeBoundingSphere();
+      const n = list.length, data = { m: new Float32Array(n * 16), c: new Float32Array(n * 3), rank: new Float32Array(n), list };
+      list.forEach((p, i) => { p.m.toArray(data.m, i * 16); data.c.set(p.tint, i * 3); data.rank[i] = rand(); });
+      const mesh = instanced(g, this.#material(lod), n);
+      mesh.name = kind;
+      mesh.castShadow = !!lod.shadow;
+      if (lod.shadow) { // árnyékot csak a lista elejére válogatott közeli fák vetnek
+        mesh.onBeforeShadow = () => { mesh.userData.all = mesh.count; mesh.count = mesh.userData.close; };
+        mesh.onAfterShadow = () => { mesh.count = mesh.userData.all; };
+      }
+      const s = g.boundingSphere;
+      return { kind, lod, mesh, data, n, center: s.center.y, radius: s.radius + Math.hypot(s.center.x, s.center.z), size: this.baked.sizes[kind] };
+    });
+    for (const [kind, g] of Object.entries(geos)) if (!this.lists[kind]) g.dispose();
+    this.lists = null;
+
+    const total = this.kinds.reduce((sum, k) => sum + (k.lod.impostor ? k.n : 0), 0);
+    this.far = instanced(new THREE.PlaneGeometry(1, 1), impostorMaterial(this.baked, this.time), total);
+    this.far.name = 'impostor';
+    this.far.receiveShadow = false;
+    for (const [name, size] of [['aSize', 4], ['aBand', 2]]) {
+      this.far.geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(total * size), size).setUsage(THREE.DynamicDrawUsage));
     }
-    this.lists.clear();
+  }
+
+  #material(lod) {
+    const m = new THREE.MeshLambertMaterial({ map: this.atlas, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide });
+    const band = { value: new THREE.Vector2(Math.min(lod.near, 1e6), Math.min(lod.near + lod.band, 2e6)) };
+    m.defines = lod.impostor ? { DISSOLVE: 1 } : { SHRINK: 1 };
+    m.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, { uTime: this.time, uBand: band });
+      s.vertexShader = `attribute float aWind;\nuniform float uTime;\nuniform vec2 uBand;\nvarying float vFade;\n${s.vertexShader}`.replace('#include <begin_vertex>', leafWind);
+      s.fragmentShader = s.fragmentShader.replace('void main() {', `varying float vFade;\n${DITHER}
+        void main() {
+          #ifdef DISSOLVE
+            if (ditherAt(gl_FragCoord.xy) < vFade) discard;
+          #endif`)
+        // A levelek hátoldala ugyanolyan fényt kap, különben a fele fekete lenne.
+        .replace('#include <normal_fragment_begin>', `
+          float faceDirection = 1.0;
+          vec3 normal = normalize( vNormal );
+          vec3 nonPerturbedNormal = normal;`);
+    };
+    return m;
   }
 
   // density: 0..1, shadows: vessenek-e árnyékot a fák
   setQuality(density, shadows) {
-    for (const m of this.meshes) {
-      m.count = m.userData.thin ? Math.ceil(m.userData.full * density) : Math.ceil(m.userData.full * lerp(0.6, 1, density));
-    }
+    this.density = density;
     this.shadows = shadows;
+    this.last = null;
   }
 
-  // Távoli apróságok elrejtése; árnyékot csak a közeli fák vetnek.
-  cull(view) {
-    for (const m of this.meshes) {
-      const s = m.boundingSphere, d = Math.hypot(s.center.x - view.x, s.center.y - view.y, s.center.z - view.z) - s.radius;
-      m.visible = d < m.userData.range;
-      m.castShadow = this.shadows && m.userData.tree && d < 10;
+  cull(camera) {
+    camera.updateMatrixWorld();
+    const e = camera.matrixWorld.elements, p = camera.position, L = this.last;
+    if (L && Math.hypot(p.x - L.x, p.y - L.y, p.z - L.z) < STEP && Math.hypot(e[8] - L.a, e[9] - L.b, e[10] - L.c) < TURN) return;
+    this.last = { x: p.x, y: p.y, z: p.z, a: e[8], b: e[9], c: e[10] };
+    this.frustum.setFromProjectionMatrix(this.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    // Két válogatás között elfordulhat a kamera: a ráhagyás a távolsággal nő.
+    const { far, sphere, frustum } = this, fm = far.instanceMatrix.array, fc = far.instanceColor.array;
+    const fs = far.geometry.attributes.aSize.array, fb = far.geometry.attributes.aBand.array;
+    let f = 0;
+    for (const k of this.kinds) {
+      const { lod, mesh, data } = k, m = mesh.instanceMatrix.array, c = mesh.instanceColor.array;
+      const density = k.kind === 'canopy' ? 0.6 + this.density * 0.4 : this.density;
+      let n = 0, close = 0;
+      for (let i = 0; i < k.n; i++) {
+        if (data.rank[i] > density) continue;
+        const q = data.list[i], d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
+        if (d > lod.range + MARGIN) continue;
+        sphere.center.set(q.x, q.y + k.center * q.size, q.z);
+        sphere.radius = k.radius * q.size + MARGIN + d * TURN;
+        if (!frustum.intersectsSphere(sphere)) continue;
+        // Lentről nézve a hegytető pereme takarja a beljebb álló növényt.
+        if (q.plateau && p.y < q.plateau.y - 1) {
+          const { y, inner } = q.plateau, flat = Math.hypot(q.x - p.x, q.z - p.z);
+          const height = (k.center + k.radius) * q.size;
+          if (flat > inner + 1 && (y + height - p.y) * (flat - inner) < (y - 0.5 - p.y) * flat) continue;
+        }
+        if (d < lod.near + lod.band + MARGIN) {
+          let at = n++;
+          if (lod.shadow && d < SHADOW_RANGE) { // a közelieket a lista elejére cseréli
+            const to = close++;
+            if (to !== at) { m.copyWithin(at * 16, to * 16, to * 16 + 16); c.copyWithin(at * 3, to * 3, to * 3 + 3); at = to; }
+          }
+          m.set(data.m.subarray(i * 16, i * 16 + 16), at * 16);
+          c.set(data.c.subarray(i * 3, i * 3 + 3), at * 3);
+        }
+        if (lod.impostor && d > lod.near - MARGIN) {
+          fm.set(data.m.subarray(i * 16, i * 16 + 16), f * 16);
+          fc.set(data.c.subarray(i * 3, i * 3 + 3), f * 3);
+          fs.set([k.size.row, k.size.half, k.size.low, k.size.top], f * 4);
+          fb.set([lod.near, lod.near + lod.band], f * 2);
+          f++;
+        }
+      }
+      mesh.userData.close = this.shadows ? close : 0;
+      this.#upload(mesh, n);
+    }
+    this.#upload(far, f, far.geometry.attributes.aSize, far.geometry.attributes.aBand);
+  }
+
+  #upload(mesh, count, ...more) {
+    mesh.count = count;
+    mesh.visible = count > 0;
+    if (!count) return;
+    for (const a of [mesh.instanceMatrix, mesh.instanceColor, ...more]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, count * a.itemSize);
+      a.needsUpdate = true;
     }
   }
+
+  dispose() { for (const t of this.baked.targets) t.dispose(); }
 }
 
 export const tint = (rand, spread = 0.3) => {

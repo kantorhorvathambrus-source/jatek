@@ -21,36 +21,6 @@ function make(w, h, pixel, { repeat = true, srgb = true } = {}) {
   return t;
 }
 
-// Homokkő: vízszintes rétegek, függőleges repedések, szemcse.
-export const rockTexture = () => make(512, 512, (u, v) => {
-  const wave = fbm(u * 4, v * 4, 3, 4) * 0.05;
-  const layers = noise(3, (v + wave) * 26, 26) * 0.55 + noise(9, (v + wave) * 64, 64) * 0.45;
-  const wander = u + (noise(u * 6, v * 9, 6, 9) - 0.5) * 0.022; // a hasadékok alig kanyarognak
-  const line = Math.abs(noise(wander * 18, 3, 18) - 0.5);
-  const crack = Math.max(smoothstep(0, 0.07, line), smoothstep(0.55, 0.4, noise(u * 18, v * 5, 18, 5)));
-  const joint = smoothstep(0.02, 0.1, Math.abs(noise(5, (v + wave) * 13, 13) - 0.5));
-  const grain = noise(u * 128, v * 128, 128);
-  const l = 0.62 + layers * 0.3 + (grain - 0.5) * 0.14;
-  const s = l * (0.74 + 0.26 * crack) * (0.84 + 0.16 * joint);
-  return [s, s * 0.985, s * 0.96];
-});
-
-// Talaj: foltok és fűszálszerű rövid vonások.
-export const groundTexture = () => make(512, 512, (u, v) => {
-  const patch = fbm(u * 5, v * 5, 4, 5);
-  const blades = noise(u * 190, v * 50, 0) * 0.5 + noise(u * 60, v * 200, 0) * 0.5;
-  const s = 0.5 + patch * 0.34 + blades * 0.24;
-  return [s * (0.95 + patch * 0.12), s, s * 0.86];
-});
-
-// Kitaposott homokos ösvény kavicsokkal.
-export const trailTexture = () => make(512, 512, (u, v) => {
-  const base = fbm(u * 8, v * 8, 4, 8);
-  const pebble = smoothstep(0.7, 0.8, noise(u * 80, v * 80, 80)) + (noise(u * 160, v * 160, 160) - 0.5) * 0.5;
-  const s = 0.76 + base * 0.24 - pebble * 0.07;
-  return [s, s * 0.98, s * 0.93];
-});
-
 export const barkTexture = () => make(128, 256, (u, v) => {
   const ridges = Math.abs(fbm(u * 8, v * 3, 3, 0) - 0.5) * 2;
   const s = 0.5 + smoothstep(0, 0.4, ridges) * 0.4 + noise(u * 64, v * 64, 64) * 0.12;

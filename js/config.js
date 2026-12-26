@@ -75,11 +75,11 @@ export const CONFIG = {
     minFps: 40,             // ez alatt lép egy szinttel lejjebb
     window: 3,              // ennyi másodperc átlagát nézi
     warmup: 1.5,            // indulás után ennyit nem mér
-    levels: [               // density: növényzet aránya, shadowSize: 0 = nincs árnyék
-      { density: 1, shadowSize: 1024, treeShadows: true, pixelRatio: 2 },
-      { density: 0.65, shadowSize: 1024, treeShadows: false, pixelRatio: 1.5 },
-      { density: 0.4, shadowSize: 512, treeShadows: false, pixelRatio: 1.2 },
-      { density: 0.2, shadowSize: 0, treeShadows: false, pixelRatio: 0.9 },
+    levels: [               // density: növényzet aránya, shadowSize: 0 = nincs árnyék, detail: szikla és talaj részletessége (0..2)
+      { density: 1, shadowSize: 1024, treeShadows: true, pixelRatio: 2, detail: 2 },
+      { density: 0.65, shadowSize: 1024, treeShadows: false, pixelRatio: 1.5, detail: 1 },
+      { density: 0.4, shadowSize: 512, treeShadows: false, pixelRatio: 1.2, detail: 0 },
+      { density: 0.2, shadowSize: 0, treeShadows: false, pixelRatio: 0.9, detail: 0 },
     ],
   },
 };

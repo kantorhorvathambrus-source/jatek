@@ -127,3 +127,6 @@ html, body {
   position: absolute; inset: 0; display: grid; place-items: center;
   padding: 32px; background: var(--paper); text-align: center; font-weight: 600;
 }
+
+/* ?shot=1..6: csak a kép látszik */
+.shot #hud, .shot .btn, .shot #debug-panel, .shot .panel, .shot #toast { display: none !important; }

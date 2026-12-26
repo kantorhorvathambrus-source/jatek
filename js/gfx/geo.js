@@ -11,7 +11,7 @@ export class GeoBuilder {
   // o.matrix     elhelyezés
   // o.color      szín, vagy függvény: (pont, normál, szín) => a szín beállítása
   // o.uv         függvény: (pont, normál, eredeti uv) => [u, v]
-  // o.wind       szélérzékenység: szám vagy függvény: (pont) => szám
+  // o.wind       szélérzékenység: szám vagy függvény: (pont, normál) => szám (sziklán: homok aránya)
   // o.flat       lapos árnyalás: a normál a háromszögé
   // o.normal     függvény: (pont, normál) => a normál módosítása
   add(geometry, o = {}) {
@@ -34,7 +34,7 @@ export class GeoBuilder {
       if (typeof o.color === 'function') o.color(v, n, col.setHex(0xffffff));
       else col.set(o.color ?? 0xffffff);
       this.col.push(col.r, col.g, col.b);
-      this.wind.push(typeof o.wind === 'function' ? o.wind(v) : o.wind ?? 0);
+      this.wind.push(typeof o.wind === 'function' ? o.wind(v, n) : o.wind ?? 0);
     }
     if (g !== geometry) g.dispose();
     geometry.dispose();

@@ -13,7 +13,13 @@ const mossy = (base) => (v, n, c) => c.set(base).multiplyScalar(0.8 + noise(v.x 
 
 // Minden szilárd akadály: egyszerre rakja le az ütköző testet és a látványt.
 export function buildSolids(physics) {
-  const rocks = new GeoBuilder(), wood = new GeoBuilder();
+  // Övezetenként külön háló, hogy a képen kívüliek ne rajzolódjanak ki.
+  const zones = new Map();
+  const zone = (x, z) => {
+    const key = z > -46 ? 'dzsungel1' : z > -122 && x > -30 ? 'dzsungel2' : x > -34 && z < -205 ? 'D' : x < -112 ? 'B' : z < -205 ? 'C' : x > -46 ? 'A1' : 'A2';
+    if (!zones.has(key)) zones.set(key, { rocks: new GeoBuilder(), wood: new GeoBuilder() });
+    return zones.get(key);
+  };
 
   // Párkányok a sziklafalon
   LEDGES.forEach((l, i) => {
@@ -22,7 +28,7 @@ export function buildSolids(physics) {
       type: 'ramp', x: l.x, z: l.z, yaw: l.yaw, hx: LEDGE_WIDTH / 2, hz: l.len / 2 + ext,
       topNear: l.y0 - slope * ext, top: l.y1 + slope * ext, bottom: Math.min(l.y0, l.y1) - 1.2, slippery: l.wet,
     });
-    slab(rocks, {
+    slab(zone(l.x, l.z).rocks, {
       x: l.x, z: l.z, yaw: l.yaw, w: LEDGE_WIDTH + 0.3, d: l.len + 0.5, h: 3.6,
       y0: l.y0 - slope * ext, y1: l.y1 + slope * ext, seed: i + 2, wet: l.wet, taper: 0.5,
     });
@@ -30,16 +36,16 @@ export function buildSolids(physics) {
 
   // A vízesés kőcsatornája a hegy peremén
   const A = byId('A'), f = FALL_LEDGE.phi - 0.06, fr = rim(A, f) + 1.6;
-  slab(rocks, { x: A.x + Math.cos(f) * fr, z: A.z + Math.sin(f) * fr, yaw: -f + Math.PI / 2, w: 8.6, d: 9.4, h: 2.2, y0: A.top + 0.1, seed: 40, wet: true });
+  slab(zone(A.x + 20, A.z).rocks, { x: A.x + Math.cos(f) * fr, z: A.z + Math.sin(f) * fr, yaw: -f + Math.PI / 2, w: 8.6, d: 9.4, h: 2.2, y0: A.top + 0.1, seed: 40, wet: true });
 
   for (const [i, s] of STEPS.entries()) {
     const y = heightAt(s.x, s.z);
     physics.add({ type: 'box', x: s.x, z: s.z, yaw: s.yaw, hx: s.w / 2, hz: s.d / 2, top: y + s.h, bottom: y - 1 });
-    slab(rocks, { x: s.x, z: s.z, yaw: s.yaw, w: s.w + 0.2, d: s.d + 0.2, h: s.h + 0.8, y0: y + s.h, seed: 60 + i, taper: 0.95 });
+    slab(zone(s.x, s.z).rocks, { x: s.x, z: s.z, yaw: s.yaw, w: s.w + 0.2, d: s.d + 0.2, h: s.h + 0.8, y0: y + s.h, seed: 60 + i, taper: 0.95 });
   }
 
   // A kilátó kőnyelve a célon túl
-  slab(rocks, { x: GOAL.x + 6.5, z: GOAL.z - 6.5, yaw: GOAL.yaw, w: 8, d: 11, h: 3.5, y0: GOAL.y + 0.02, seed: 71 });
+  slab(zone(GOAL.x, GOAL.z).rocks, { x: GOAL.x + 6.5, z: GOAL.z - 6.5, yaw: GOAL.yaw, w: 8, d: 11, h: 3.5, y0: GOAL.y + 0.02, seed: 71 });
 
   // Gyökerek: ívelt, összefonódó kötegek az úton keresztben
   for (const [i, r] of ROOTS.entries()) {
@@ -52,7 +58,7 @@ export function buildSolids(physics) {
         const thick = 0.2 + 0.07 * (k % 2) + Math.abs(t) * 0.12;
         pts.push([t * r.span / 2, r.h - thick - (k % 3) * 0.13 + (noise(j * 0.7 + k * 9, i + 5) - 0.6) * 0.22, (k - 1.5) * 0.2 + Math.sin(j * 0.9 + k * 2) * 0.13, thick]);
       }
-      wood.add(tube(pts, 7), { matrix: matrix(r.x, y, r.z, { yaw: r.yaw }), color: mossy(k % 2 ? 0x9b7350 : BARK), uv: woodUV });
+      zone(r.x, r.z).wood.add(tube(pts, 7), { matrix: matrix(r.x, y, r.z, { yaw: r.yaw }), color: mossy(k % 2 ? 0x9b7350 : BARK), uv: woodUV });
     }
   }
 
@@ -60,14 +66,14 @@ export function buildSolids(physics) {
   for (const l of LOGS) {
     const y = heightAt(l.x, l.z);
     physics.add({ type: 'box', x: l.x, z: l.z, yaw: l.yaw, hx: l.span / 2, hz: l.r * 0.85, top: y + l.r * 1.7, bottom: y - 1, noCamera: true });
-    logMesh(wood, matrix(l.x, y + l.r * 0.72, l.z, { yaw: l.yaw + Math.PI / 2 }), l.span, l.r, 7);
+    logMesh(zone(l.x, l.z).wood, matrix(l.x, y + l.r * 0.72, l.z, { yaw: l.yaw + Math.PI / 2 }), l.span, l.r, 7);
   }
   // Hosszában fekvő óriásfa a patak fölött
   const b = LOG_BRIDGE, by = b.top;
   physics.add({ type: 'box', x: b.x, z: b.z, hx: b.w / 2, hz: b.len / 2, top: by, bottom: by - 2 });
-  logMesh(wood, matrix(b.x, by - b.w * 0.5 + 0.08, b.z), b.len + 1.2, b.w * 0.53, 14);
+  logMesh(zone(b.x, b.z).wood, matrix(b.x, by - b.w * 0.5 + 0.08, b.z), b.len + 1.2, b.w * 0.53, 14);
 
-  buildBridges(physics, wood);
+  buildBridges(physics, zone);
 
   // Díszsziklák az út mellett
   const rand = rng(33);
@@ -78,11 +84,11 @@ export function buildSolids(physics) {
       const x = lerp(ax, bx, t) - (bz - az) / len * off, z = lerp(az, bz, t) + (bx - ax) / len * off;
       const y = heightAt(x, z), r = 0.5 + rand() * 1.1;
       if (y === -Infinity || y > lerp(heightAt(ax, az), heightAt(bx, bz), t) + 1) continue;
-      boulder(rocks, x, y + r * 0.2, z, r, i * 7 + d);
+      boulder(zone(x, z).rocks, x, y + r * 0.2, z, r, i * 7 + d);
       physics.add({ type: 'cyl', x, z, radius: r * 0.8, top: y + r * 0.75, bottom: y - 1, noCamera: true });
     }
   }
-  return { rocks: rocks.build(), wood: wood.build() };
+  return [...zones.values()].map(({ rocks, wood }) => ({ rocks: rocks.pos.length ? rocks.build() : null, wood: wood.pos.length ? wood.build() : null }));
 }
 
 function logMesh(wood, m, length, r, sides) {
@@ -97,9 +103,10 @@ function logMesh(wood, m, length, r, sides) {
   }
 }
 
-function buildBridges(physics, wood) {
+function buildBridges(physics, zone) {
   const planks = [];
   for (const br of BRIDGES) {
+    const { wood } = zone((br.x0 + br.x1) / 2, br.z);
     const missing = (t) => br.gaps.some(([c, w]) => Math.abs(t - c) * br.length < w / 2);
     const n = Math.round(br.length / 2);
     for (let i = 0; i < n; i++) {
@@ -249,9 +256,9 @@ export function createGate(gate, kind, materials) {
     glow.add(new THREE.IcosahedronGeometry(0.28, 0), { matrix: matrix(s * w, 3.85, 0) });
   }
   const arc = Array.from({ length: 13 }, (_, i) => { const t = i / 12 * 2 - 1; return [t * w, 3.5 + (1 - t * t) * 1.5, Math.sin(i * 1.7) * 0.12, 0.13]; });
-  if (kind !== 'start') stone.add(tube(arc, 6), { color: 0x71863e, uv: (v) => [v.x, v.y] });
+  if (kind !== 'start') stone.add(tube(arc, 6), { color: (v, n, c) => c.setRGB(1, 1, 0), uv: (v) => [v.x, 0] }); // moha
   arc.forEach(([x, y, z], i) => { if (i % 2 && kind !== 'start') glow.add(new THREE.OctahedronGeometry(0.2), { matrix: matrix(x, y - 0.22, z, { sy: 1.5 }) }); });
-  const pillar = new THREE.Mesh(stone.build(), materials.rock);
+  const pillar = materials.use(new THREE.Mesh(stone.build(), undefined), 'rock');
   pillar.castShadow = true;
   const color = new THREE.Color(...GLOW[kind]);
   const lamps = new THREE.Mesh(glow.build(), new THREE.MeshBasicMaterial({ color }));

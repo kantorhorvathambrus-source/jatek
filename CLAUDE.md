@@ -8,6 +8,9 @@ fejlesztő: magyarul válaszolj, az új fogalmakat egy mondatban magyarázd el.
 - [ ] 2. lépés: irányítás hangolása telefonos visszajelzés alapján (még nem tesztelte a felhasználó,
   addig az irányításon ne változtass)
 - [x] 3a. Tepui őserdő (`js/worlds/tepui.js`), telefonos visszajelzésre vár
+- Tepui grafikai fázisok (csak a látvány változhat, irányítás, fizika, útvonal és ütközés nem):
+  - [x] 1. sziklák, talaj, teljesítménytartalék, telefonos visszajelzésre vár
+  - [ ] később, külön kérésre: hydraulic erosion, új ég, image based lighting, víz, fénysugarak
 - [ ] 3b. Lofoten-szerű szigetek, 3c. óriás játszóház: csak külön kérésre szabad elkezdeni
 - [ ] 4. lépés: világválasztó, legjobb idők, memória-ellenőrzés
 
@@ -22,7 +25,10 @@ deploy preview-t.
 - Minden hangolható érték a `js/config.js`-ben van.
 - A UI magyar, a gombok legalább 48 px-esek, a safe area figyelembevételével.
 - Saját, eredeti karakter és látvány.
-- Cél 60 fps, minimum 30. Pixel ratio max. 2, 150 draw call alatt, ismétlődő elem InstancedMesh.
+- Cél 60 fps, minimum 30. Pixel ratio max. 2, ismétlődő elem InstancedMesh. A tepuin legfeljebb
+  300 ezer háromszög és 110 draw call az egész útvonalon.
+- Minden útvonal relatív (`import.meta.url`), mert a játék GitHub Pagesen a `/jatek/` almappából fut.
+- Az `assets/` textúrái együtt legfeljebb 4 MB (most 1,7 MB).
 - Csak azt mondd késznek, amit böngészőben, telefonméretben kipróbáltál.
 
 ## Irányítás
@@ -59,17 +65,23 @@ deploy preview-t.
 - `js/ui.js`, `js/storage.js` magyar felület, legjobb idő
 - `js/worlds/*.js` egy fájl = egy pálya
 - `js/worlds/tepui/` a tepuis pálya részei: `layout.js` (alaprajz, útvonal, akadályok helye, látvány
-  nélkül), `rock.js` (falak, tetők, sziklalapok), `plants.js` (növényfajok), `water.js` (vízesés,
-  köd, pára), `sky.js` (ég, napirány), `props.js` (hidak, törzsek, ösvény, fényvirágok, kapuk)
+  nélkül), `rock.js` (falak, tetők, sziklalapok hálója), `materials.js` (szikla, talaj és ösvény
+  shadere), `plants.js` (növényfajok, LOD), `impostor.js` (távoli fák képe), `water.js` (vízesés, köd,
+  pára), `sky.js` (ég, napirány), `props.js` (hidak, törzsek, ösvény, fényvirágok, kapuk), `shots.js`
+  (rögzített kameraállások)
+- `assets/tepui/*.jpg` textúrák, ezeket a `tools/texturak.py` készíti (numpy és pillow kell hozzá,
+  csak a minták módosításakor kell futtatni)
+- `tools/kepek.cjs` összehasonlító képek és mérés, `docs/kepek/` a képek fázisonként
 
 Irány: `yaw = 0` a -Z felé néz, a pozitív yaw balra fordít. Mértékegység: méter.
 
 ### Új pálya
 Új fájl a `js/worlds/` mappában, `createWorld()` exporttal, és egy sor a `WORLDS` listában. A
 `createWorld()` ezt adja vissza:
-- `init({ root, obstacles, physics })` felépíti a pályát, és visszaadja a `start`, `checkpoints`,
+- `init({ root, obstacles, physics, renderer })` felépíti a pályát, és visszaadja a `start`, `checkpoints`,
   `goal`, `pickups`, `killY`, `colors` adatokat
 - `update(dt)` saját mozgó látvány
+- elhagyható: `preload()` letöltések a felépítés előtt (async)
 - `dispose()` csak az, ami nincs a `root` alatt; a többit a `world.js` szabadítja fel
 - `getHeightAt(x, z)` a terep magassága, vagy `-Infinity`, ahol nincs terep
 - elhagyható: `render(view, camera, now)` képkockánkénti látvány, `setQuality(level)` a
@@ -81,8 +93,22 @@ számít esésnek), `toneMapping`, `exposure`, `shadows`, `cameraFar`, `ownLight
 
 ### Tepui: mért értékek
 - Robottal végigjátszva kb. 71 mp. A kötelező repülős rés 20 m, 40% energiából megvan.
-- A teljes útvonalon legfeljebb 140 draw call és kb. 515 ezer háromszög a legjobb minőségen,
-  kb. 250 ezer a leggyengébben. Új elemnél ezt mérd újra, a keret 150 draw call.
+- Az útvonalon legfeljebb 196 ezer háromszög és 100 draw call a legjobb minőségen, 167 ezer és 82 a
+  leggyengébben (`node tools/kepek.cjs meres`). Új elemnél mérd újra.
+- Teljes letöltés 4,1 MB, ebből a Three.js 2,2 MB, a textúrák 1,7 MB (tömörítés nélkül számolva).
+- A shaderek képpontonként drágábbak a korábbinál: valódi telefonon még nem mértük.
+
+### Tepui: grafikai megoldások
+- Sziklán és talajon a `color` attribútum maszk, nem szín. Szikla: R fény-árnyék, G moha, B nedvesség,
+  `aWind` a homokos járófelület. Talaj: R sár, G kő, B moha, a maradék avar.
+- A járható hegyek fala az út mellett legfeljebb 30 cm-rel lóghat ki az ütközési felületből (`rim`).
+- `detail` (0..2) a `CONFIG.quality.levels`-ben: 2 minden részlet, 1 szemcse nélkül, 0 csak
+  színtextúra egy vetítéssel.
+- LOD: a `plants.js` `LOD` táblája adja a távolságokat. A növényeket darabonként válogatja a kamera
+  helye szerint, a két alak pontonként tűnik át egymásba.
+- A falaknak csak a kamera felőli íve rajzolódik ki (`cullWall`), az óriáshegyeknek nincs teteje.
+- A `plant()` függvény véletlen sorozatát ne változtasd: a fatörzsek ütköző testei is ebből jönnek.
+- Rajzolási sorrend: növény és figura, talaj, szikla, ég. Így a takart, drága részek kimaradnak.
 - Az útvonalat a `layout.js` `ROUTE` pontjai adják: ehhez igazodik az ösvény és a növényzet is.
 
 ## Futtatás
@@ -93,3 +119,9 @@ számít esésnek), `toneMapping`, `exposure`, `shadows`, `cameraFar`, `ownLight
 - `?debug=1` fps, draw call, háromszögek, minőségi szint, utolsó gesztus, energiatöltő gomb, és a
   konzolból elérhető `window.game` (`game.step(n)` n fizikai lépést futtat kirajzolás nélkül).
 - `?quality=0`..`3` rögzített minőség (0 a legszebb), ilyenkor nincs automatikus váltás.
+- `?shot=1..6` rögzített kameraállás kijelzők nélkül: rajt, dzsungel, sziklapárkány, indahíd, hegytető,
+  cél. Minden grafikai fázis előtt és után készíts róluk képet. A számaikat ne változtasd.
+
+## Ismert hiba
+- Véletlenszerű vezetésnél a kamera a képkockák kb. 0,1%-ában falba kerül az 1. checkpointnál és a
+  hegyoldal végén. Régebbi hiba, a grafikai fázisok nem érintették.

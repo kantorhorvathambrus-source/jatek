@@ -5,7 +5,7 @@ import { noise, rng, smoothstep } from '../../gfx/noise.js';
 import { TEPUIS, byId, rim, FALL_LEDGE, CANYON } from './layout.js';
 
 // phi: a hegy melyik oldalán, out: a faltól mért távolság
-const FALLS = [
+export const FALLS = [
   { t: byId('Urias'), phi: 2.13, width: 15, out: 7, puffs: 16, size: 24 },
   { t: byId('Urias'), phi: 1.83, width: 6, out: 6, puffs: 6, size: 15 },
   { t: byId('Eszak'), phi: 1.3, width: 9, out: 6, puffs: 7, size: 20 },

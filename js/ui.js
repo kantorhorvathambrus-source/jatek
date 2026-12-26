@@ -1,4 +1,3 @@
-import { WORLDS } from './world.js';
 import { getBest } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -10,7 +9,7 @@ export function formatTime(s) {
 }
 
 export class UI {
-  constructor({ onStart, onPause, onResume, onRestart, onMenu, onFillEnergy }, debug) {
+  constructor({ onStart, onPause, onResume, onRestart, onMenu, onFillEnergy }, debug, worlds) {
     this.debug = debug;
     this.cache = {};
     this.onStart = onStart;
@@ -20,6 +19,7 @@ export class UI {
     for (const id of ['btn-restart', 'btn-again']) click(id, onRestart);
     for (const id of ['btn-menu', 'btn-menu2']) click(id, onMenu);
     click('btn-fill', onFillEnergy);
+    this.worlds = worlds;
     document.body.classList.toggle('debug', debug);
   }
 
@@ -32,7 +32,7 @@ export class UI {
   }
 
   #buildMenu() {
-    $('worlds').replaceChildren(...WORLDS.map((w) => {
+    $('worlds').replaceChildren(...this.worlds.map((w) => {
       const b = document.createElement('button');
       b.className = 'btn world';
       const best = getBest(w.id);
@@ -78,6 +78,8 @@ export class UI {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => $('toast').classList.remove('on'), 1300);
   }
+
+  loading(on) { $('loading').hidden = !on; }
 
   fade(on) { $('fade').classList.toggle('on', on); }
 

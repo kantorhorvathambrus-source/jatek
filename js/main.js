@@ -4,11 +4,17 @@ import { Input } from './input.js';
 import { Physics } from './physics.js';
 import { Player } from './player.js';
 import { FollowCamera } from './camera.js';
-import { World } from './world.js';
+import { World, WORLDS } from './world.js';
+import { Quality } from './quality.js';
 import { UI } from './ui.js';
 import { saveBest } from './storage.js';
 
-const debug = new URLSearchParams(location.search).get('debug') === '1';
+const params = new URLSearchParams(location.search);
+const debug = params.get('debug') === '1';
+// ?world=test: csak a megadott pálya látszik a menüben. ?quality=0..3: rögzített minőség.
+const wanted = WORLDS.filter((w) => w.id === params.get('world'));
+const worlds = wanted.length ? wanted : WORLDS.filter((w) => !w.hidden);
+const forced = ['0', '1', '2', '3'].includes(params.get('quality')) ? Number(params.get('quality')) : null;
 const canvas = document.getElementById('game');
 
 // Állapotok: menu, loading, playing, respawning, paused, finished
@@ -20,16 +26,17 @@ let player = null;
 let raceTime = 0;
 let respawnLeft = 0;
 let accumulator = 0;
+let finishedFor = 0;
 let lastFrame = 0;
 
 const ui = new UI({
   onStart: start,
   onPause: pause,
-  onResume: () => { ui.show(null); setState(resumeTo); },
+  onResume: resume,
   onRestart: restart,
   onMenu: toMenu,
   onFillEnergy: () => { if (player) player.energy = 1; },
-}, debug);
+}, debug, worlds);
 
 let renderer;
 try {
@@ -45,6 +52,7 @@ const scene = new THREE.Scene();
 const physics = new Physics();
 const follow = new FollowCamera(physics);
 const input = new Input(canvas);
+const quality = new Quality(forced, applyQuality);
 
 function setState(next) {
   const wasActive = input.enabled;
@@ -59,12 +67,20 @@ async function start(chosen) {
   setState('loading');
   try {
     entry = chosen;
+    ui.loading(true);
+    await new Promise((done) => setTimeout(done, 50)); // a felirat kirajzolásához
     world = await World.load(entry, scene, physics);
-    player = new Player(scene, physics);
+    player = new Player(scene, physics, { shadows: !!world.shadows });
+    renderer.toneMapping = world.toneMapping ?? THREE.NoToneMapping;
+    renderer.toneMappingExposure = world.exposure ?? 1;
+    renderer.shadowMap.enabled = !!world.shadows;
+    follow.setFar(world.cameraFar ?? 400);
+    applyQuality(quality.settings);
     restart();
   } catch (e) {
     console.error(e);
     unload();
+    ui.loading(false);
     setState('menu');
     ui.show('menu');
     ui.toast('A pálya betöltése nem sikerült. Próbáld újra.');
@@ -77,7 +93,9 @@ function restart() {
   raceTime = 0;
   accumulator = 0;
   ui.fade(false);
+  ui.loading(false);
   ui.show(null);
+  quality.reset();
   input.reset();
   setState('playing');
   player.render(1, 0);
@@ -89,6 +107,17 @@ function pause() {
   resumeTo = state;
   setState('paused');
   ui.show('pause');
+}
+
+function resume() {
+  ui.show(null);
+  quality.reset();
+  setState(resumeTo);
+}
+
+function applyQuality(level) {
+  world?.setQuality(level);
+  resize();
 }
 
 function unload() {
@@ -129,11 +158,12 @@ function fixedStep(dt) {
     else if (event === 'missed') ui.toast('Kihagytál egy checkpointot!');
     else if (event === 'goal') {
       setState('finished');
+      finishedFor = 0;
       ui.finish(world, raceTime, world.taken.size, world.pickups.length, saveBest(world.id, raceTime));
       return;
     }
   }
-  if (player.body.y < world.killY) {
+  if (world.hasFallen(player)) {
     setState('respawning');
     respawnLeft = CONFIG.game.respawnTime;
     ui.fade(true);
@@ -155,6 +185,7 @@ function frame(now) {
 
   if (state === 'playing' || state === 'respawning') {
     input.update();
+    quality.frame(elapsed);
     accumulator += dt;
     while (accumulator >= step && (state === 'playing' || state === 'respawning')) {
       fixedStep(step);
@@ -162,8 +193,16 @@ function frame(now) {
     }
     const alpha = Math.min(1, accumulator / step);
     player.render(alpha, dt);
-    world.render(alpha, now);
     follow.update(player.view, dt);
+    world.render(alpha, now, player.view, follow.camera);
+  }
+  if (state === 'finished') { // a figura megpihen, a kamera a tájat mutatja
+    finishedFor += dt;
+    Object.assign(player.body, { grounded: true, blocked: true });
+    player.flying = player.gliding = false;
+    player.render(1, dt);
+    if (world.vista !== undefined) follow.vista(player.view, finishedFor, world.vista);
+    world.render(1, now, player.view, follow.camera);
   }
   ui.hud({
     time: raceTime, energy: player.energy, items: world.taken.size, total: world.pickups.length,
@@ -192,6 +231,7 @@ function measure(now) {
     `draw call: ${render.calls}`,
     `háromszög: ${render.triangles}`,
     `GPU: ${memory.geometries} geom, ${memory.textures} tex`,
+    `minőség: ${quality.level}${quality.auto ? '' : ' (rögzített)'}`,
     `gesztus: ${g.type}`,
     `hossz: ${g.ms} ms, ${g.px} px`,
     player ? `energia: ${Math.round(player.energy * 100)}%${player.flying ? ' repül' : player.gliding ? ' siklik' : ''}` : '',
@@ -200,7 +240,7 @@ function measure(now) {
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, CONFIG.game.maxPixelRatio));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, CONFIG.game.maxPixelRatio, quality.settings.pixelRatio));
   renderer.setSize(w, h, false);
   follow.resize(w, h);
 }
@@ -211,13 +251,14 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) pause
 canvas.addEventListener('webglcontextlost', pause);
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'Escape' && e.code !== 'KeyP') return;
-  if (state === 'paused') { ui.show(null); setState(resumeTo); } else pause();
+  if (state === 'paused') { resume(); } else pause();
 });
 
 // Csak hibakereséshez: a konzolból elérhető belső állapot.
 if (debug) {
   window.game = {
-    CONFIG, input, physics, renderer, follow,
+    CONFIG, quality, step: (n = 1) => { for (let i = 0; i < n && state === 'playing'; i++) fixedStep(CONFIG.physics.step); },
+    input, physics, renderer, follow,
     get state() { return state; }, get player() { return player; },
     get world() { return world; }, get time() { return raceTime; },
   };

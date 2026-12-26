@@ -5,8 +5,10 @@ import { Obstacles } from './obstacles.js';
 // Választható pályák. Minden pályafájl egy createWorld() függvényt ad, amely egy
 // { init(ctx), update(dt), dispose(), getHeightAt(x, z) } objektumot ad vissza.
 // Az init visszatérési értéke a pálya leírása, lásd worlds/test.js.
+// hidden: a menüben nem látszik, csak a ?world=azonosító címen.
 export const WORLDS = [
-  { id: 'test', name: 'Tesztpálya', load: () => import('./worlds/test.js') },
+  { id: 'tepui', name: 'Tepui őserdő', load: () => import('./worlds/tepui.js') },
+  { id: 'test', name: 'Tesztpálya', hidden: true, load: () => import('./worlds/test.js') },
 ];
 
 // Betölt egy pályát, és kezeli a közös részeit: kapuk, tárgyak, energia mentése.
@@ -29,14 +31,16 @@ export class World {
     physics.heightAt = (x, z) => def.getHeightAt(x, z);
     const info = def.init({ root: this.root, obstacles: this.obstacles, physics });
     this.obstacles.build();
-    Object.assign(this, info); // start, checkpoints, goal, pickups, killY, colors
+    Object.assign(this, info); // start, checkpoints, goal, pickups, colors és a többi, lásd CLAUDE.md
 
     scene.background = new THREE.Color(info.colors.sky);
     scene.fog = new THREE.Fog(info.colors.sky, info.colors.fogNear, info.colors.fogFar);
-    this.root.add(new THREE.HemisphereLight(info.colors.light, info.colors.shade, 2.2));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
-    sun.position.set(6, 12, 4);
-    this.root.add(sun);
+    if (!info.ownLights) {
+      this.root.add(new THREE.HemisphereLight(info.colors.light, info.colors.shade, 2.2));
+      const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+      sun.position.set(6, 12, 4);
+      this.root.add(sun);
+    }
 
     this.#buildGates();
     this.#buildPickups();
@@ -51,7 +55,7 @@ export class World {
     this.spawn = this.start;
     this.taken = new Set();
     this.saved = { energy: CONFIG.energy.start, taken: new Set() };
-    this.gates.forEach((g) => g.material.color.setHex(GATE.waiting));
+    this.gates.forEach((g) => g.setDone(false));
     this.missedShown = false;
   }
 
@@ -78,7 +82,7 @@ export class World {
 
     const cp = this.checkpoints[this.next];
     if (cp && inGate(cp, b)) {
-      this.gates[this.next].material.color.setHex(GATE.done);
+      this.gates[this.next].setDone(true);
       this.next++;
       this.spawn = cp;
       this.saved = { energy: player.energy, taken: new Set(this.taken) };
@@ -98,8 +102,16 @@ export class World {
     this.taken = new Set(this.saved.taken);
   }
 
-  render(alpha, now) {
+  // Leesett-e: fix magasság (killY) vagy a legutóbbi talajhoz mért mélység (fallDepth).
+  hasFallen(player) {
+    return player.body.y < (this.fallDepth ? player.groundY - this.fallDepth : this.killY);
+  }
+
+  setQuality(level) { this.def.setQuality?.(level); }
+
+  render(alpha, now, view, camera) {
     this.obstacles.render(alpha);
+    this.def.render?.(view, camera, now);
     const d = this.dummy;
     this.pickups.forEach((p, i) => {
       d.position.set(p.x, p.y + Math.sin(now * 0.003 + i) * 0.12, p.z);
@@ -112,34 +124,20 @@ export class World {
   }
 
   #buildGates() {
-    // Egy kapu két oszlop és egy keresztrúd, egyetlen InstancedMesh-ben.
-    const geo = new THREE.BoxGeometry(1, 1, 1);
-    const all = [...this.checkpoints, this.goal, this.start];
-    const dummy = new THREE.Object3D();
-    const meshes = all.map((g, n) => {
-      const w = g.width, h = 4.2;
-      const color = n === this.checkpoints.length ? GATE.goal : GATE.waiting;
-      const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color }), 3);
-      [[-w / 2, h / 2, 0.3, h], [w / 2, h / 2, 0.3, h], [0, h, w + 0.3, 0.45]].forEach(([x, y, sx, sy], i) => {
-        dummy.position.set(x, y, 0);
-        dummy.scale.set(sx, sy, 0.3);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-      });
-      mesh.position.set(g.x, g.y, g.z);
-      mesh.rotation.y = g.yaw;
-      this.root.add(mesh);
-      return mesh;
-    });
-    meshes.at(-1).material.color.setHex(GATE.done);
-    this.gates = meshes.slice(0, this.checkpoints.length);
+    const make = this.createGate ?? plainGate;
+    const add = (g, kind) => { const gate = make(g, kind); this.root.add(gate.object); return gate; };
+    this.gates = this.checkpoints.map((g) => add(g, 'checkpoint'));
+    add(this.goal, 'goal');
+    add(this.start, 'start');
   }
 
   #buildPickups() {
     this.dummy = new THREE.Object3D();
-    this.pickupMesh = new THREE.InstancedMesh(
-      new THREE.OctahedronGeometry(0.42), new THREE.MeshLambertMaterial({ color: 0xffd84a, emissive: 0x5a4000 }),
-      this.pickups.length);
+    const look = this.pickup ?? {
+      geometry: new THREE.OctahedronGeometry(0.42),
+      material: new THREE.MeshLambertMaterial({ color: 0xffd84a, emissive: 0x5a4000 }),
+    };
+    this.pickupMesh = new THREE.InstancedMesh(look.geometry, look.material, this.pickups.length);
     this.pickupMesh.frustumCulled = false;
     this.root.add(this.pickupMesh);
   }
@@ -154,7 +152,22 @@ export class World {
   }
 }
 
-const GATE = { waiting: 0x5b8def, done: 0x46b37b, goal: 0xe0563f };
+const GATE = { checkpoint: 0x5b8def, start: 0x46b37b, done: 0x46b37b, goal: 0xe0563f };
+
+// Alap kapu két oszlopból és egy keresztrúdból (a tesztpálya használja).
+function plainGate(g, kind) {
+  const w = g.width, h = 4.2, dummy = new THREE.Object3D();
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: GATE[kind] }), 3);
+  [[-w / 2, h / 2, 0.3, h], [w / 2, h / 2, 0.3, h], [0, h, w + 0.3, 0.45]].forEach(([x, y, sx, sy], i) => {
+    dummy.position.set(x, y, 0);
+    dummy.scale.set(sx, sy, 0.3);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  });
+  mesh.position.set(g.x, g.y, g.z);
+  mesh.rotation.y = g.yaw;
+  return { object: mesh, setDone: (done) => mesh.material.color.setHex(GATE[done ? 'done' : kind]) };
+}
 
 // A kapu bármilyen magasságban átrepülve is számít.
 function inGate(g, b) {
@@ -171,6 +184,7 @@ export function disposeTree(root) {
     for (const m of [o.material].flat()) {
       if (!m) continue;
       for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+      for (const u of Object.values(m.uniforms ?? {})) if (u.value?.isTexture) u.value.dispose();
       m.dispose();
     }
     if (o.isInstancedMesh) o.dispose();

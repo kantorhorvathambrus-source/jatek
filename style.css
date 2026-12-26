@@ -51,8 +51,9 @@ html, body {
 #energy span { position: relative; display: block; padding-left: 10px; font-size: 13px; line-height: 20px; }
 #energy.flash { animation: flash .35s 2; }
 @keyframes flash { 50% { background: #e0563f; } }
+.hud-row, #time { width: max-content; padding: 1px 9px; border-radius: 10px; background: #f4f5f7d9; }
 .hud-row { display: flex; gap: 12px; margin-top: 4px; font-size: 14px; white-space: nowrap; }
-#time { font-size: 22px; line-height: 24px; }
+#time { height: max-content; font-size: 22px; line-height: 26px; }
 
 .btn {
   min-height: 48px; min-width: 48px; padding: 10px 20px;
@@ -93,6 +94,8 @@ html, body {
 .card h1, .card h2, .card p { margin: 0; text-align: center; }
 .card h1 { font-size: 32px; line-height: 1.15; }
 #result-time { font-size: 40px; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+#finish { background: none; }
+#finish .card { margin-bottom: 0; padding: 18px 20px; gap: 8px; }
 #worlds { display: grid; gap: 10px; }
 .world { display: grid; gap: 2px; background: var(--accent); }
 .world span { font-weight: 500; font-size: 14px; }
@@ -113,7 +116,12 @@ html, body {
 #btn-fill { pointer-events: auto; font-size: 14px; }
 .debug #toast { top: auto; bottom: calc(var(--bottom) + 40px); }
 /* A panel alatt a menü legyen felül. */
-.panel, #error { z-index: 2; }
+.panel, #error, #loading { z-index: 2; }
+
+#loading {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: linear-gradient(#e9b98a, #6f8f5a); font-size: 20px; font-weight: 600;
+}
 
 #error {
   position: absolute; inset: 0; display: grid; place-items: center;

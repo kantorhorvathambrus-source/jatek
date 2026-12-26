@@ -5,11 +5,15 @@ fejlesztő: magyarul válaszolj, az új fogalmakat egy mondatban magyarázd el.
 
 ## Állapot
 - [x] 1. lépés: szürke tesztpálya, teljes irányítás
-- [ ] 2. lépés: hangolás telefonos visszajelzés alapján
-- [ ] 3. lépés: 3 világ egyenként (tepui őserdő, Lofoten-szerű szigetek, óriás játszóház)
+- [ ] 2. lépés: irányítás hangolása telefonos visszajelzés alapján (még nem tesztelte a felhasználó,
+  addig az irányításon ne változtass)
+- [x] 3a. Tepui őserdő (`js/worlds/tepui.js`), telefonos visszajelzésre vár
+- [ ] 3b. Lofoten-szerű szigetek, 3c. óriás játszóház: csak külön kérésre szabad elkezdeni
 - [ ] 4. lépés: világválasztó, legjobb idők, memória-ellenőrzés
 
-A 3 világot csak a tesztpálya jóváhagyása után szabad elkezdeni. A látványos grafika későbbi fázis.
+Külön fázisban jön, addig ne kerüljön bele: hydraulic erosion, Rayleigh scattering, image based
+lighting és más haladó technika. A Netlifyt a felhasználó most nem használja: ne kösd össze, ne kérj
+deploy preview-t.
 
 ## Kötelező szabályok
 - Plain HTML/CSS/vanilla JS, ES modules. Nincs framework, npm, build step vagy CDN.
@@ -44,13 +48,19 @@ A 3 világot csak a tesztpálya jóváhagyása után szabad elkezdeni. A látvá
 ## Felépítés
 - `js/main.js` játékciklus és állapotok (menu, loading, playing, respawning, paused, finished)
 - `js/input.js` érintés és billentyűk → műveletek (`turn`, `jump`, `flyStart`, `flyEnd`)
-- `js/player.js` mozgás, energia, a figura
+- `js/player.js` mozgás, energia
+- `js/figure.js` Csíri, a magmanó figura és animációi (csak látvány, az ütközési méret a configban van)
 - `js/physics.js` 60 Hz-es ütközéskezelés: `box`, `ramp`, `cyl` testek és a terep
 - `js/camera.js` követő kamera, falkerülés
 - `js/world.js` pályalista (`WORLDS`), kapuk, tárgyak, mentés checkpointnál, felszabadítás
 - `js/obstacles.js` akadályépítő: `box`, `ramp`, `cylinder`, `mover`, `spinner`, `deco`
+- `js/quality.js` automatikus minőség: ha az fps 3 mp átlagában 40 alatti, egy szinttel lejjebb lép
+- `js/gfx/` közös grafikai eszközök: zaj, geometria-összevonás, kódból generált textúrák
 - `js/ui.js`, `js/storage.js` magyar felület, legjobb idő
 - `js/worlds/*.js` egy fájl = egy pálya
+- `js/worlds/tepui/` a tepuis pálya részei: `layout.js` (alaprajz, útvonal, akadályok helye, látvány
+  nélkül), `rock.js` (falak, tetők, sziklalapok), `plants.js` (növényfajok), `water.js` (vízesés,
+  köd, pára), `sky.js` (ég, napirány), `props.js` (hidak, törzsek, ösvény, fényvirágok, kapuk)
 
 Irány: `yaw = 0` a -Z felé néz, a pozitív yaw balra fordít. Mértékegység: méter.
 
@@ -62,10 +72,24 @@ Irány: `yaw = 0` a -Z felé néz, a pozitív yaw balra fordít. Mértékegység
 - `update(dt)` saját mozgó látvány
 - `dispose()` csak az, ami nincs a `root` alatt; a többit a `world.js` szabadítja fel
 - `getHeightAt(x, z)` a terep magassága, vagy `-Infinity`, ahol nincs terep
+- elhagyható: `render(view, camera, now)` képkockánkénti látvány, `setQuality(level)` a
+  `CONFIG.quality.levels` egy eleme szerint
+
+Az `init` további, elhagyható mezői: `fallDepth` (a `killY` helyett: ennyivel a legutóbbi talaj alatt
+számít esésnek), `toneMapping`, `exposure`, `shadows`, `cameraFar`, `ownLights`, `createGate`,
+`pickup`, `vista` (ebbe az irányba fordul a kamera célba érés után).
+
+### Tepui: mért értékek
+- Robottal végigjátszva kb. 71 mp. A kötelező repülős rés 20 m, 40% energiából megvan.
+- A teljes útvonalon legfeljebb 140 draw call és kb. 515 ezer háromszög a legjobb minőségen,
+  kb. 250 ezer a leggyengébben. Új elemnél ezt mérd újra, a keret 150 draw call.
+- Az útvonalat a `layout.js` `ROUTE` pontjai adják: ehhez igazodik az ösvény és a növényzet is.
 
 ## Futtatás
-- Gépen: `python3 -m http.server 8000`, majd http://localhost:8000. Fájlból megnyitva nem megy,
-  mert az ES module-okhoz webszerver kell.
-- `?debug=1`: fps, draw call, háromszögek, utolsó gesztus, energiatöltő gomb, és a konzolból
-  elérhető `window.game`.
-- Telefonon: Netlify deploy preview (a pull request próbaváltozata saját linken).
+- `python3 -m http.server 8000` (Windowson `py -m http.server 8000`), majd http://localhost:8000.
+  Fájlból megnyitva nem megy, mert az ES module-okhoz webszerver kell.
+- Telefonon, azonos wifin: `http://A-GÉP-IP-CÍME:8000`.
+- `?world=test` a szürke tesztpálya (a menüben csak így látszik).
+- `?debug=1` fps, draw call, háromszögek, minőségi szint, utolsó gesztus, energiatöltő gomb, és a
+  konzolból elérhető `window.game` (`game.step(n)` n fizikai lépést futtat kirajzolás nélkül).
+- `?quality=0`..`3` rögzített minőség (0 a legszebb), ilyenkor nincs automatikus váltás.

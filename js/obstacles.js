@@ -60,15 +60,16 @@ export class Obstacles {
 
   // Mozgó doboz: a path(t) visszaadja az eltolást és/vagy elfordulást: { x, y, z, yaw }
   mover(x, top, z, w, d, h, path, extra = {}) {
-    const mesh = new THREE.Mesh(this.unitBox, this.#material(extra.color ?? 0x5f7fa8));
-    mesh.scale.set(w, h, d);
+    // extra.object: saját látvány; az origója a felső lap közepe
+    const mesh = extra.object ?? new THREE.Mesh(this.unitBox, this.#material(extra.color ?? 0x5f7fa8));
+    if (!extra.object) mesh.scale.set(w, h, d);
     this.group.add(mesh);
     const o = path(0);
     const collider = this.physics.add({
       type: 'box', x: x + (o.x ?? 0), z: z + (o.z ?? 0), top: top + (o.y ?? 0), bottom: top + (o.y ?? 0) - h,
       hx: w / 2, hz: d / 2, yaw: o.yaw ?? 0, moving: true, slippery: extra.slippery,
     });
-    this.movers.push({ mesh, collider, path, x, top, z, h });
+    this.movers.push({ mesh, collider, path, x, top, z, lift: extra.object ? 0 : h / 2 });
     return collider;
   }
 
@@ -79,6 +80,7 @@ export class Obstacles {
 
   // A világ felépítése után egyszer kell meghívni.
   build() {
+    if (!this.boxes.length) return;
     const mesh = new THREE.InstancedMesh(this.unitBox, this.#material(0xffffff), this.boxes.length);
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
@@ -103,10 +105,10 @@ export class Obstacles {
   }
 
   render(alpha) {
-    for (const { mesh, collider: c, h } of this.movers) {
+    for (const { mesh, collider: c, lift } of this.movers) {
       const p = c.prev;
       mesh.position.set(
-        p.x + (c.x - p.x) * alpha, p.top + (c.top - p.top) * alpha - h / 2, p.z + (c.z - p.z) * alpha);
+        p.x + (c.x - p.x) * alpha, p.top + (c.top - p.top) * alpha - lift, p.z + (c.z - p.z) * alpha);
       mesh.rotation.y = p.yaw + (c.yaw - p.yaw) * alpha;
     }
   }

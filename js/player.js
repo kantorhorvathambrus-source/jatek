@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { disposeTree } from './world.js';
+import { createFigure } from './figure.js';
 
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
 
 export class Player {
-  constructor(scene, physics) {
+  constructor(scene, physics, { shadows = false } = {}) {
     this.scene = scene;
     this.physics = physics;
     this.body = {
@@ -14,7 +15,7 @@ export class Player {
     };
     this.prev = { x: 0, y: 0, z: 0, yaw: 0 };
     this.energy = CONFIG.energy.start;
-    this.#build();
+    this.#build(shadows);
     this.spawn({ x: 0, y: 0, z: 0, yaw: 0 });
   }
 
@@ -24,7 +25,6 @@ export class Player {
     this.flying = this.gliding = false;
     this.coyote = this.buffer = 0;
     this.groundY = y;
-    this.stride = 0;
     this.squash = 0;
     this.noEnergy = false;
     this.#savePrev();
@@ -124,26 +124,12 @@ export class Player {
 
     this.root.position.set(view.x, view.y, view.z);
     this.root.rotation.y = view.yaw;
-
-    const air = this.flying || this.gliding;
-    const lean = THREE.MathUtils.clamp((this.targetYaw - this.yaw) * 0.5, -0.45, 0.45);
-    const k = ease(12, dt);
-    this.figure.rotation.z += (lean - this.figure.rotation.z) * k;
-    this.figure.rotation.x += ((air ? -0.75 : -0.12) - this.figure.rotation.x) * k;
     this.squash = Math.max(0, this.squash - dt * 5);
-    const s = this.squash * 0.3;
-    this.figure.scale.set(1 + s * 0.5, 1 - s, 1 + s * 0.5);
-
-    if (b.grounded && !b.blocked) this.stride += dt * 15;
-    const swing = b.grounded && !b.blocked ? Math.sin(this.stride) : 0;
-    this.feet[0].position.z += (swing * 0.32 - this.feet[0].position.z) * ease(25, dt);
-    this.feet[1].position.z += (-swing * 0.32 - this.feet[1].position.z) * ease(25, dt);
-    this.feet[0].position.y = 0.12 + Math.max(0, Math.cos(this.stride)) * (swing ? 0.18 : 0);
-    this.feet[1].position.y = 0.12 + Math.max(0, -Math.cos(this.stride)) * (swing ? 0.18 : 0);
-
-    const open = this.flying ? 1.25 + Math.sin(performance.now() * 0.02) * 0.2 : this.gliding ? 1.3 : 0.15;
-    this.fins[0].rotation.z += (open - this.fins[0].rotation.z) * k;
-    this.fins[1].rotation.z = -this.fins[0].rotation.z;
+    this.figure.animate(dt, {
+      grounded: b.grounded, blocked: b.blocked, flying: this.flying, gliding: this.gliding,
+      vy: b.vy, squash: this.squash,
+      lean: THREE.MathUtils.clamp((this.targetYaw - this.yaw) * 0.5, -0.45, 0.45),
+    });
 
     // Árnyékfolt: segít megítélni, hová érkezik az ugrás.
     const ground = this.physics.supportAt(view.x, view.z, view.y + 0.4).y;
@@ -154,39 +140,11 @@ export class Player {
     }
   }
 
-  // Egyszerű, saját figura: magformájú test, két talp és hátul két nyíló levélszárny.
-  #build() {
+  #build(shadows) {
     this.view = { x: 0, y: 0, z: 0, yaw: 0 };
     this.root = new THREE.Group();
-    this.figure = new THREE.Group();
-    this.root.add(this.figure);
-    const mat = (color) => new THREE.MeshLambertMaterial({ color, flatShading: true });
-    const body = mat(0xf2a33a), dark = mat(0x3b3f4a), leaf = mat(0x3fae8f);
-
-    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), body);
-    torso.scale.set(0.95, 1.35, 0.9);
-    torso.position.y = 0.82;
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.2), dark);
-    visor.position.set(0, 1.02, -0.3);
-    this.figure.add(torso, visor);
-
-    const footGeo = new THREE.BoxGeometry(0.2, 0.2, 0.34);
-    this.feet = [-0.18, 0.18].map((x) => {
-      const foot = new THREE.Mesh(footGeo, dark);
-      foot.position.set(x, 0.12, 0);
-      this.figure.add(foot);
-      return foot;
-    });
-
-    const finGeo = new THREE.ConeGeometry(0.2, 0.85, 4);
-    finGeo.scale(1, 1, 0.25);
-    finGeo.translate(0, 0.42, 0);
-    this.fins = [-1, 1].map((side) => {
-      const fin = new THREE.Mesh(finGeo, leaf);
-      fin.position.set(side * 0.12, 0.85, 0.38);
-      this.figure.add(fin);
-      return fin;
-    });
+    this.figure = createFigure(shadows);
+    this.root.add(this.figure.object);
 
     this.shadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.5, 20).rotateX(-Math.PI / 2),

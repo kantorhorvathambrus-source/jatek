@@ -51,6 +51,7 @@ export class Physics {
   isInside(x, y, z, margin) {
     if (y < this.heightAt(x, z) + margin) return true;
     for (const c of this.colliders) {
+      if (c.noCamera) continue; // vékony elem: a kamera átmehet rajta
       if (y < c.bottom - margin || y > Math.max(c.top, c.topNear ?? c.top) + margin) continue;
       const p = closest(c, x, z);
       if (p && p.dist <= margin && y < topAt(c, p.lz) + margin) return true;

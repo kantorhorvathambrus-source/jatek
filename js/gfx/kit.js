@@ -52,9 +52,9 @@ export class Kit {
     return this;
   }
 
-  // Doboz letört élekkel. x, y, z: az aljának közepe; o: az add() beállításai, és yaw, pitch, roll, bevel.
+  // Doboz letört élekkel (bevel: 0 esetén éles, negyedannyi háromszögből). x, y, z: az aljának közepe; o: az add() beállításai, és yaw, pitch, roll, bevel.
   box(x, y, z, w, h, d, o = {}) {
-    const g = bevelBox(w, h, d, o.bevel ?? Math.min(0.06, w * 0.2, h * 0.2, d * 0.2)).translate(0, h / 2, 0);
+    const g = (o.bevel === 0 ? new THREE.BoxGeometry(w, h, d) : bevelBox(w, h, d, o.bevel ?? Math.min(0.06, w * 0.2, h * 0.2, d * 0.2))).translate(0, h / 2, 0);
     return this.add(g, { grain: longest(w, h, d), ...o, at: place(x, y, z, o) });
   }
 

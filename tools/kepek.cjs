@@ -58,7 +58,7 @@ async function measure(browser) {
 
 async function download(browser) {
   const page = await browser.newPage(), sums = {};
-  page.on('response', async (r) => { const n = (await r.body().catch(() => '')).length, p = new URL(r.url()).pathname, k = /vendor/.test(p) ? 'Three.js' : /assets/.test(p) ? 'textúrák' : 'kód'; sums[k] = (sums[k] ?? 0) + n; });
+  page.on('response', (r) => { const n = Number(r.headers()['content-length'] ?? 0), p = new URL(r.url()).pathname, k = /vendor/.test(p) ? 'Three.js' : /assets/.test(p) ? 'textúrák' : 'kód'; sums[k] = (sums[k] ?? 0) + n; });
   await page.goto(`${url}?world=${id}&shot=1&debug=1`);
   await page.waitForFunction(() => window.game?.state === 'shot', null, { timeout: 50000 });
   const all = Object.values(sums).reduce((a, b) => a + b, 0);

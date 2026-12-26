@@ -538,8 +538,68 @@ def lofoten():
     sheet([lambda: boards(5, 301), siding, slate, masonry, timber, netting], (76, 74))
 
 
+# ---------------------------------------------------------------- Játszóház
+
+def toywood():
+    """Csiszolt, lakkozott játékfa: finom, hullámos évgyűrűk."""
+    u, v = grid(512)
+    warp = (fbm(u, v, 4, 3, 4, 401) - 0.5) * 0.12
+    ring = 0.5 + 0.5 * np.sin((u + warp) * 2 * np.pi * 9)
+    fine = noise((u + warp * 0.5) % 1, v, 120, 4, 402) * 0.6 + noise((u + warp * 0.5) % 1, v, 200, 8, 403) * 0.4
+    height = np.clip(0.55 + (ring - 0.5) * 0.16 + (fine - 0.5) * 0.22, 0, 1)
+    return grey(0.64 + (ring - 0.5) * 0.05 + (fine - 0.5) * 0.13 + (fbm(u, v, 4, 4, 3, 404) - 0.5) * 0.1, 0.03), height, 0.009, 0.5 + (0.5 - fine) * 0.2
+
+
+def plastic():
+    """Fröccsöntött műanyag és szivacs: alig látható, narancshéjszerű felület, pár karc."""
+    u, v = grid(512)
+    peel = noise(u, v, 70, 70, 411) * 0.6 + noise(u, v, 130, 130, 412) * 0.4
+    broad = fbm(u, v, 5, 5, 4, 413)
+    scratch = smooth(0.78, 0.86, noise((u + v * 0.3) % 1, v, 90, 3, 414)) * smooth(0.5, 0.65, broad)
+    height = np.clip(0.5 + (peel - 0.5) * 0.4 - scratch * 0.15, 0, 1)
+    return grey(0.64 + (broad - 0.5) * 0.08 + (peel - 0.5) * 0.04 - scratch * 0.04), height, 0.006, 0.36 + (peel - 0.5) * 0.1 + scratch * 0.2
+
+
+def plush():
+    """Plüss: rövid, irányba fésült szőrpamacsok."""
+    n = 512
+    u, v = grid(n)
+    turn = fbm(u, v, 4, 4, 3, 421)
+    a = (u + (turn - 0.5) * 0.12) % 1
+    hair = noise(a, v, 110, 26, 422) * 0.5 + noise(a, v, 190, 44, 423) * 0.5
+    f, e, ident = cells(a, v, 22, 14, 424)
+    tuft = smooth(0.0, 0.7, blur(e, 5)) * (0.75 + ident * 0.25)
+    height = np.clip(tuft * 0.25 + hair * 0.75, 0, 1)
+    return grey(0.3 + height * 0.5 + (turn - 0.5) * 0.12, 0.015), height, 0.024, np.full(u.shape, 0.97)
+
+
+def pages():
+    """Papír: egymásra fekvő lapok éle, rostos felület."""
+    u, v = grid(512)
+    line = np.random.default_rng(431).random(128)[(v * 128).astype(int) % 128]
+    fibre = fbm(u, v, 40, 40, 4, 432)
+    wave = noise(u, v, 5, 30, 433)
+    height = np.clip(0.5 + (line - 0.5) * 0.4 + (wave - 0.5) * 0.2, 0, 1)
+    return grey(0.66 + (line - 0.5) * 0.16 + (fibre - 0.5) * 0.1 + (wave - 0.5) * 0.06, 0.02), height, 0.008, np.full(u.shape, 0.9)
+
+
+def cloth():
+    """Szövet: keresztbe futó, vastag szálak."""
+    u, v = grid(512)
+    n = 44
+    over = ((np.floor(u * n) + np.floor(v * n)) % 2)
+    a, b = np.sin(np.pi * ((u * n) % 1)), np.sin(np.pi * ((v * n) % 1))
+    height = np.clip(np.where(over > 0, a * (0.6 + 0.4 * b), b * (0.6 + 0.4 * a)) * 0.8 + noise(u, v, 128, 128, 441) * 0.2, 0, 1)
+    return grey(0.36 + height * 0.34 + (fbm(u, v, 6, 6, 4, 442) - 0.5) * 0.12, 0.01), height, 0.016, np.full(u.shape, 0.95)
+
+
+def jatszohaz():
+    # 0 fa, 1 műanyag, 2 plüss, 3 papír, 4 szövet, 5 padlódeszka
+    sheet([toywood, plastic, plush, pages, cloth, lambda: boards(4, 451, 0.12, 0.014, False)], (74, 66))
+
+
 if __name__ == '__main__':
-    groups = {'tepui': tepui, 'lofoten': lofoten}
+    groups = {'tepui': tepui, 'lofoten': lofoten, 'jatszohaz': jatszohaz}
     for folder in sys.argv[1:] or groups:
         groups[folder]()
     total = sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(OUT) for f in files)

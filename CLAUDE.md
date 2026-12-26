@@ -10,9 +10,10 @@ fejlesztő: magyarul válaszolj, az új fogalmakat egy mondatban magyarázd el.
 - [x] 3a. Tepui őserdő (`js/worlds/tepui.js`), telefonos visszajelzésre vár
 - Tepui grafikai fázisok (csak a látvány változhat, irányítás, fizika, útvonal és ütközés nem):
   - [x] 1. sziklák, talaj, teljesítménytartalék, telefonos visszajelzésre vár
-  - [ ] később, külön kérésre: hydraulic erosion, új ég, image based lighting, víz, fénysugarak
+  - [ ] később, külön kérésre: hydraulic erosion, új ég, image based lighting, víz, fénysugarak; ezek mindhárom világra
+    egyszerre készülnek, a `js/gfx/` közös moduljaiban
 - [x] 3b. Lofoten-szigetek (`js/worlds/lofoten.js`), telefonos visszajelzésre vár
-- [ ] 3c. óriás játszóház
+- [x] 3c. Óriás játszóház (`js/worlds/jatszohaz.js`), telefonos visszajelzésre vár
 - [ ] 4. lépés: világválasztó, legjobb idők, memória-ellenőrzés
 
 Külön fázisban jön, addig ne kerüljön bele: hydraulic erosion, Rayleigh scattering, image based
@@ -26,10 +27,10 @@ deploy preview-t.
 - Minden hangolható érték a `js/config.js`-ben van.
 - A UI magyar, a gombok legalább 48 px-esek, a safe area figyelembevételével.
 - Saját, eredeti karakter és látvány.
-- Cél 60 fps, minimum 30. Pixel ratio max. 2, ismétlődő elem InstancedMesh. A tepuin legfeljebb
-  300 ezer háromszög és 110 draw call az egész útvonalon.
+- Cél 60 fps, minimum 30. Pixel ratio max. 2, ismétlődő elem InstancedMesh. Világonként
+  legfeljebb 300 ezer háromszög és 110 draw call az egész útvonalon, a legjobb minőségen.
 - Minden útvonal relatív (`import.meta.url`), mert a játék GitHub Pagesen a `/jatek/` almappából fut.
-- Az `assets/` textúrái együtt legfeljebb 4 MB (most 3,2 MB).
+- Az `assets/` textúrái együtt legfeljebb 4 MB (most 3,7 MB).
 - Csak azt mondd késznek, amit böngészőben, telefonméretben kipróbáltál.
 
 ## Irányítás
@@ -77,6 +78,8 @@ deploy preview-t.
   nélkül), `look.js` (beállítások a közös grafikához), `props.js` (hidak, törzsek, fényvirágok, kapuk),
   `shots.js` (rögzített kameraállások)
 - `js/worlds/lofoten/` ugyanígy, külön `settings.js` (színek, fény, tenger) és `look.js` (hegyek)
+- `js/worlds/jatszohaz/` ugyanígy: `settings.js` (színek, ablakok, a napfény ablakmaszkja), `props.js`
+  (játékok, bútorok, vonat, szoba)
 - `assets/kozos/` több világ textúrái, `assets/<világ>/` a sajátjai. A `tools/texturak.py` készíti őket
   (numpy és pillow kell hozzá, csak a minták módosításakor kell futtatni)
 - `tools/kepek.cjs` képek, teljesítmény és letöltés mérése, `tools/robot.cjs` végigjátszó robot,
@@ -98,7 +101,7 @@ Irány: `yaw = 0` a -Z felé néz, a pozitív yaw balra fordít. Mértékegység
 
 Az `init` további, elhagyható mezői: `fallDepth` (ennyivel a legutóbbi talaj alatt is esésnek
 számít, a `killY` mellett vagy helyette), `toneMapping`, `exposure`, `shadows`, `cameraFar`, `ownLights`, `createGate`,
-`pickup`, `vista` (ebbe az irányba fordul a kamera célba érés után).
+`pickup`, `vista` (ebbe az irányba fordul a kamera célba érés után), `vistaLift` (ennyivel néz feljebb).
 
 ### Tepui: mért értékek
 - Robottal végigjátszva kb. 71 mp. A kötelező repülős rés 20 m, 40% energiából megvan.
@@ -127,6 +130,17 @@ számít, a `killY` mellett vagy helyette), `toneMapping`, `exposure`, `shadows`
 - Rejtett rövidítés: a nyitott csónakházon át (`BOATHOUSE`), a kerülő móló helyett.
 - A tenger y = 0. A csónakok teste csak le-föl mozog, a dülöngélésük látvány.
 - A hegyek (`landHeight`) nem ütköznek, csak a szigetek teteje és az épített elemek.
+
+### Játszóház: mért értékek
+- Robottal 66,4 mp, a rövidítéssel 62,6 mp. A két polc közti rés 22,4 m (`FLIGHT_GAP`), 40%-ból megvan.
+- Legfeljebb 270 ezer háromszög és 66 draw call a legjobb minőségen, 179 ezer és 52 a leggyengébben.
+- Teljes letöltés 2,9 MB, ebből a textúrák 0,6 MB.
+- Rejtett rövidítés: a könyvhíd kanyarja helyett le a lent lévő dobra, az átdob a túloldalra (`DRUM`).
+- A padló (y = 0) „láva”: nincs ütköző teste, aki leesik, újraindul. A trambulinok ereje és a rések a
+  `reach.js` `bounceFor` és `bounceLength` függvényeiből jönnek.
+- A napfény csak az ablakokon át süt be: ezt nem árnyék, hanem a `sunMask` számolja.
+- A labdamedence labdái csak látványok, a karakter elől kitérnek. A vonat kocsijai egy InstancedMesh.
+- A játékok saját tervek: ne kerüljön bele létező márkára emlékeztető elem (például bütykös kocka).
 
 ## Futtatás
 - `python3 -m http.server 8000` (Windowson `py -m http.server 8000`), majd http://localhost:8000.

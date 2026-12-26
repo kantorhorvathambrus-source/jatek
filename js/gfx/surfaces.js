@@ -52,7 +52,7 @@ const COLOR = /* glsl */`
     float layer = floor(vSurf.z + 0.5);
     vec3 t = texture(tSheet, vec3(vSurf.xy, layer)).rgb;
     vec3 spot = texture2D(tFoltok, vAt.xz * 0.043 + vAt.y * 0.031).rgb;
-    diffuseColor.rgb *= t * GAIN * (0.84 + spot.g * 0.32);
+    diffuseColor.rgb *= t * GAIN * (1.0 - SPOTS * 0.5 + spot.g * SPOTS);
     gRough = 0.9;
     #if DETAIL > 0
       vec3 bump = texture(tSheetN, vec3(vSurf.xy, layer)).rgb;
@@ -128,7 +128,7 @@ export class Surfaces {
   #make(kind, detail) {
     const { look } = this, o = { vertexColors: true, side: kind === 'double' ? THREE.DoubleSide : THREE.FrontSide };
     const m = detail > 0 ? new THREE.MeshStandardMaterial(o) : new THREE.MeshLambertMaterial(o);
-    m.defines = { ...m.defines, DETAIL: detail, LAYERS: look.layers, GAIN: (look.gain ?? 1.6).toFixed(2), BUMP: (look.bump ?? 1).toFixed(2) };
+    m.defines = { ...m.defines, DETAIL: detail, LAYERS: look.layers, GAIN: (look.gain ?? 1.6).toFixed(2), BUMP: (look.bump ?? 1).toFixed(2), SPOTS: (look.spots ?? 0.32).toFixed(2) };
     if (look.water !== undefined) m.defines.WATER = look.water.toFixed(2);
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.uniforms);

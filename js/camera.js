@@ -30,14 +30,14 @@ export class FollowCamera {
     this.update(view, 0);
   }
 
-  // Célba érés után: hátrahúzódik és felnéz a tájra. t: a célba érés óta eltelt idő.
-  vista(view, t, yaw) {
+  // Célba érés után: hátrahúzódik és felnéz a tájra. t: a célba érés óta eltelt idő, lift: ennyivel néz feljebb.
+  vista(view, t, yaw, lift = 5.6) {
     const k = Math.min(1, t / 2.5), e = k * k * (3 - 2 * k);
     const turn = Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw)); // a rövidebb irányba
     const a = this.yaw + turn * e, sin = Math.sin(a), cos = Math.cos(a), C = CONFIG.camera;
     const back = C.distance + e * 2.5, y = view.y + C.height - e * 1.4;
     this.camera.position.set(view.x + sin * back, y, view.z + cos * back);
-    this.camera.lookAt(view.x - sin * C.lookAhead, view.y + C.lookHeight + e * 5.6, view.z - cos * C.lookAhead);
+    this.camera.lookAt(view.x - sin * C.lookAhead, view.y + C.lookHeight + e * lift, view.z - cos * C.lookAhead);
   }
 
   update(view, dt) {

@@ -9,6 +9,7 @@ import { Obstacles } from './obstacles.js';
 export const WORLDS = [
   { id: 'tepui', name: 'Tepui őserdő', load: () => import('./worlds/tepui.js') },
   { id: 'lofoten', name: 'Lofoten-szigetek', load: () => import('./worlds/lofoten.js') },
+  { id: 'jatszohaz', name: 'Óriás játszóház', load: () => import('./worlds/jatszohaz.js') },
   { id: 'test', name: 'Tesztpálya', hidden: true, load: () => import('./worlds/test.js') },
 ];
 

@@ -216,7 +216,7 @@ function frame(now) {
     Object.assign(player.body, { grounded: true, blocked: true });
     player.flying = player.gliding = false;
     player.render(1, dt);
-    if (world.vista !== undefined) follow.vista(player.view, finishedFor, world.vista);
+    if (world.vista !== undefined) follow.vista(player.view, finishedFor, world.vista, world.vistaLift);
     world.render(1, now, player.view, follow.camera);
   }
   if (state === 'shot') {

@@ -1,0 +1,4 @@
+# Netlify beállítás: nincs build, a repo gyökere megy ki úgy, ahogy van.
+[build]
+  publish = "."
+  command = ""

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Akadálypálya</title>
+  <meta name="description" content="Telefonon játszható 3D akadálypálya-játék.">
+  <meta name="theme-color" content="#c9d3dc">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2 28 16 16 30 4 16z' fill='%23f2a33a'/></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  { "imports": { "three": "./vendor/three/three.module.js" } }
+  </script>
+  <link rel="modulepreload" href="vendor/three/three.module.js">
+  <link rel="modulepreload" href="vendor/three/three.core.js">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="fade"></div>
+
+  <div id="hud" hidden>
+    <div class="hud-left">
+      <div id="energy" role="progressbar" aria-label="Repülési energia" aria-valuemin="0" aria-valuemax="100">
+        <div id="energy-fill"></div>
+        <span>Repülés</span>
+      </div>
+      <div class="hud-row"><span id="items"></span><span id="progress"></span></div>
+    </div>
+    <div id="time">0:00,00</div>
+  </div>
+  <button id="btn-pause" class="btn icon" aria-label="Szünet" hidden><i></i><i></i></button>
+
+  <div id="debug-panel">
+    <pre id="debug-text"></pre>
+    <button id="btn-fill" class="btn">Energia 100%</button>
+  </div>
+  <div id="toast" role="status"></div>
+
+  <section id="menu" class="panel">
+    <div class="card">
+      <h1>Akadálypálya</h1>
+      <div id="worlds"></div>
+      <ul class="help">
+        <li><b>Húzás balra vagy jobbra</b> Fordulás. Húzd tovább, ha többet fordulnál.</li>
+        <li><b>Koppintás</b> Ugrás</li>
+        <li><b>Nyomva tartás</b> Repülés, amíg van energiád</li>
+        <li class="desktop"><b>Billentyűzeten</b> A és D, Space, Shift</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="pause" class="panel" hidden>
+    <div class="card">
+      <h2>Szünet</h2>
+      <button id="btn-resume" class="btn main">Folytatás</button>
+      <button id="btn-restart" class="btn">Újrakezdés</button>
+      <button id="btn-menu" class="btn">Pályaválasztó</button>
+    </div>
+  </section>
+
+  <section id="finish" class="panel" hidden>
+    <div class="card">
+      <h2>Célba értél!</h2>
+      <p id="result-time"></p>
+      <p id="result-best"></p>
+      <p id="result-items"></p>
+      <button id="btn-again" class="btn main">Újra</button>
+      <button id="btn-menu2" class="btn">Pályaválasztó</button>
+    </div>
+  </section>
+
+  <div id="error" role="alert" hidden></div>
+  <noscript>A játékhoz JavaScript szükséges.</noscript>
+</body>
+</html>

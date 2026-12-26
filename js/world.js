@@ -8,6 +8,7 @@ import { Obstacles } from './obstacles.js';
 // hidden: a menüben nem látszik, csak a ?world=azonosító címen.
 export const WORLDS = [
   { id: 'tepui', name: 'Tepui őserdő', load: () => import('./worlds/tepui.js') },
+  { id: 'lofoten', name: 'Lofoten-szigetek', load: () => import('./worlds/lofoten.js') },
   { id: 'test', name: 'Tesztpálya', hidden: true, load: () => import('./worlds/test.js') },
 ];
 
@@ -104,9 +105,9 @@ export class World {
     this.taken = new Set(this.saved.taken);
   }
 
-  // Leesett-e: fix magasság (killY) vagy a legutóbbi talajhoz mért mélység (fallDepth).
+  // Leesett-e: fix magasság (killY) vagy a legutóbbi talajhoz mért mélység (fallDepth), amelyik előbb jön.
   hasFallen(player) {
-    return player.body.y < (this.fallDepth ? player.groundY - this.fallDepth : this.killY);
+    return player.body.y < Math.max(this.killY ?? -Infinity, this.fallDepth ? player.groundY - this.fallDepth : -Infinity);
   }
 
   setQuality(level) { this.def.setQuality?.(level); }

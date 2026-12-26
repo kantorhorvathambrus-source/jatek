@@ -97,3 +97,102 @@ function mistBand(t, rim) {
   }
   return ribbon(rows, 0xffe9d6);
 }
+
+// Nyílt víz: hullámzó felület, amely a kamerával együtt mozog. Az ég színét és a nap
+// csillogását az ég beállításaiból számolja, a part közelében világosabb és habos.
+// look: { deep, shallow, foam: színek [r, g, b], waves: hullámmagasság, tile, level: a víz szintje }
+// air: az égbolt beállításai (sky.js), shore: { x0, z0, size, height(x, z) } a partvonalhoz
+export class Sea {
+  constructor(root, look, air, { ripples, shore, time }) {
+    const n = 72, half = n / 2, pos = [], index = [];
+    const spread = (i) => { const s = (i - half) / half; return Math.sign(s) * (Math.abs(s) * 60 + Math.abs(s) ** 5 * 1240); };
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+      pos.push(spread(i), 0, spread(j));
+      if (i && j) { const k = j * (n + 1) + i; index.push(k - n - 2, k - 1, k - n - 1, k - n - 1, k - 1, k); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(index);
+    const size = 256, data = new Uint8Array(size * size);
+    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+      const h = shore.height(shore.x0 + (i + 0.5) / size * shore.size, shore.z0 + (j + 0.5) / size * shore.size);
+      data[j * size + i] = Math.max(0, Math.min(255, (h + 6) / 8 * 255));
+    }
+    const depth = new THREE.DataTexture(data, size, size, THREE.RedFormat);
+    depth.minFilter = depth.magFilter = THREE.LinearFilter;
+    depth.needsUpdate = true;
+    const v = (c) => ({ value: new THREE.Vector3(...c) });
+    this.material = new THREE.ShaderMaterial({
+      fog: true, defines: { DETAIL: 2 },
+      uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: time, tWave: { value: ripples }, tShore: { value: depth },
+        uShore: { value: new THREE.Vector4(shore.x0, shore.z0, 1 / shore.size, 0) }, uLevel: { value: look.level ?? 0 }, uWaves: { value: look.waves }, uTile: { value: look.tile },
+        deep: v(look.deep), shallow: v(look.shallow), foamColor: v(look.foam), sun: { value: air.sun }, warm: v(air.warm), zenith: v(air.zenith), haze: { value: new THREE.Color(air.haze) },
+        sunColor: { value: new THREE.Color(air.sunColor).multiplyScalar(air.sunPower * 0.4) },
+      },
+      vertexShader: /* glsl */`
+        uniform float uTime, uLevel, uWaves; varying vec3 vP; varying float vCrest;
+        #include <fog_pars_vertex>
+        void main() {
+          vec3 p = (modelMatrix * vec4(position, 1.0)).xyz;
+          float near = 1.0 - smoothstep(60.0, 240.0, length(position.xz));
+          vCrest = (sin(p.x * 0.16 + p.z * 0.11 + uTime * 1.1) + sin(p.x * -0.09 + p.z * 0.23 + uTime * 1.5) * 0.7 + sin(p.x * 0.37 - p.z * 0.29 + uTime * 2.1) * 0.35) * near;
+          p.y = uLevel + vCrest * uWaves;
+          vP = p;
+          vec4 mvPosition = viewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: /* glsl */`
+        uniform sampler2D tWave, tShore; uniform vec4 uShore; uniform float uTime, uTile;
+        uniform vec3 deep, shallow, foamColor, sun, warm, zenith, haze, sunColor;
+        varying vec3 vP; varying float vCrest;
+        #include <fog_pars_fragment>
+        void main() {
+          vec3 view = cameraPosition - vP; float dist = length(view); view /= dist;
+          vec2 q = vP.xz / uTile;
+          vec3 a = texture2D(tWave, q + vec2(uTime * 0.011, uTime * 0.017)).rgb;
+          vec3 b = texture2D(tWave, q.yx * 0.37 - vec2(uTime * 0.007, uTime * 0.004)).rgb;
+          vec2 tilt = (a.xy + b.xy - 1.0);
+          #if DETAIL > 0
+            tilt += texture2D(tWave, q * 3.1 - vec2(uTime * 0.05, -uTime * 0.03)).xy * 0.7 - 0.35;
+          #endif
+          vec3 n = normalize(vec3(tilt.x, 1.35 + dist * 0.004, tilt.y));
+          float facing = max(dot(view, n), 0.0), fresnel = 0.03 + 0.97 * pow(1.0 - facing, 5.0);
+          vec3 r = reflect(-view, n); r.y = abs(r.y);
+          float s = max(dot(r, sun), 0.0);
+          vec3 sky = mix(haze, zenith, smoothstep(0.04, 0.6, r.y));
+          sky = mix(sky, warm, exp(-r.y * 6.0) * 0.35 + pow(s, 6.0) * 0.45);
+          vec2 at = (vP.xz - uShore.xy) * uShore.z;
+          float inside = step(0.0, min(min(at.x, at.y), min(1.0 - at.x, 1.0 - at.y)));
+          float depth = texture2D(tShore, at).r * 8.0 - 6.0; depth = mix(-6.0, depth, inside);
+          vec3 body = mix(deep, shallow, smoothstep(-5.6, -0.4, depth) * 0.85 + clamp(vCrest * 0.05 + (a.b - 0.5) * 0.25, -0.05, 0.12));
+          vec3 color = mix(body, sky * vec3(0.66, 0.76, 0.88), clamp(fresnel, 0.0, 0.72));
+          color += sunColor * (pow(s, 260.0) * 5.0 + pow(s, 40.0) * 0.35);
+          // Hab: a parttól kifelé futó, foszló sávok, és néhány taraj a nyílt vízen.
+          float wash = depth + 0.35 * sin(uTime * 0.8 + vP.x * 0.12 + vP.z * 0.15) + (b.b - 0.5) * 2.2;
+          float foam = smoothstep(-1.7, -0.2, wash) * smoothstep(0.42, 0.62, a.b + smoothstep(-1.0, 0.1, wash) * 0.3);
+          foam = max(foam, smoothstep(0.80, 0.9, a.b * 0.6 + b.b * 0.4 + vCrest * 0.04) * 0.5);
+          color = mix(color, foamColor, foam * 0.8);
+          gl_FragColor = vec4(color, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }`,
+    });
+    this.mesh = new THREE.Mesh(g, this.material);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 4;
+    root.add(this.mesh);
+  }
+
+  render(camera) {
+    this.mesh.position.set(Math.round(camera.position.x / 4) * 4, 0, Math.round(camera.position.z / 4) * 4);
+  }
+
+  setDetail(detail) {
+    if (this.material.defines.DETAIL === detail) return;
+    this.material.defines.DETAIL = detail;
+    this.material.needsUpdate = true;
+  }
+}

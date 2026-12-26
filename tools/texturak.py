@@ -1,6 +1,7 @@
-"""A tepuis világ textúráinak generátora: python3 tools/texturak.py
+"""A világok textúráinak generátora: python3 tools/texturak.py [tepui|lofoten|jatszohaz]
 
-A játékhoz NEM kell lefuttatni, mert a kész képek az assets/tepui/ mappában vannak.
+A játékhoz NEM kell lefuttatni, mert a kész képek az assets/ mappában vannak: a kozos/ a
+több világ által használtakat, a többi mappa egy-egy világ sajátjait tartalmazza.
 Csak akkor kell, ha a minták változnak. Szükséges hozzá: pip install numpy pillow
 
 Minden minta csempézhető (a széle hézag nélkül folytatódik), és mindig ugyanaz lesz.
@@ -8,10 +9,13 @@ Normal map: a felület apró dőléseit színként tároló kép. Itt R = jobbra
 dőlés, B = roughness (érdesség), mert a harmadik irány a másik kettőből kiszámolható.
 """
 import os
+import sys
 import numpy as np
 from PIL import Image, ImageDraw
 
-OUT = os.path.join(os.path.dirname(__file__), '..', 'assets', 'tepui')
+OUT = os.path.join(os.path.dirname(__file__), '..', 'assets')
+SHARED = ('szemcse', 'foltok', 'moha-', 'osveny-')  # több világ is használja
+folder = 'tepui'
 
 
 def grid(n):
@@ -93,7 +97,8 @@ def rgb(*h):
 
 
 def save(name, img, quality):
-    path = os.path.join(OUT, name)
+    path = os.path.join(OUT, 'kozos' if folder == 'tepui' and name.startswith(SHARED) else folder, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     data = Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8))
     data.save(path, quality=quality, subsampling=0, optimize=True)
     print(f'{name:22} {data.size[0]:5} px {os.path.getsize(path) / 1024:7.0f} KB')
@@ -300,16 +305,242 @@ def trail():
     return color, height, 0.022, np.full(u.shape, 0.9)
 
 
-if __name__ == '__main__':
-    os.makedirs(OUT, exist_ok=True)
+def pair(name, result, quality=(80, 78)):
+    """Egy minta színképe és a hozzá tartozó normal map (B = roughness)."""
+    color, height, strength, rough = result
+    save(f'{name}-szin.jpg', color, quality[0])
+    nx, ny = normal(height, strength)
+    save(f'{name}-normal.jpg', np.stack([nx, ny, np.clip(rough, 0, 1)], -1), quality[1])
+
+
+def sheet(layers, quality=(80, 80)):
+    """Anyaglap: egymás alá tett, külön csempézhető minták; a játék rétegenként tölti be.
+    A színek világosszürkék, a tényleges színt a tárgy adja."""
+    data = [make() for make in layers]
+    save('anyagok-szin.jpg', np.concatenate([d[0] for d in data]), quality[0])
+    flat = []
+    for color, height, strength, rough in data:
+        nx, ny = normal(height, strength)
+        flat.append(np.stack([nx, ny, np.clip(rough, 0, 1)], -1))
+    save('anyagok-normal.jpg', np.concatenate(flat), quality[1])
+
+
+def grey(tone, warm=0.0):
+    return np.stack([tone * (1 + warm), tone, tone * (1 - warm)], -1)
+
+
+# ---------------------------------------------------------------- Lofoten
+
+def granite():
+    """Sötét gránit: nagy táblák, ferde repedések, durva kristályos szemcse."""
+    n = 768
+    u, v = grid(n)
+    bend = (fbm(u, v, 4, 4, 5, 201) - 0.5) * 0.16
+    _, e1, id1 = cells((u + bend) % 1, (v + bend * 0.7) % 1, 3, 2, 202)
+    _, e2, id2 = cells((u + v + bend) % 1, (v * 2 - u + bend) % 1, 4, 3, 203)  # ferde törések
+    part = smooth(0.42, 0.62, fbm(u, v, 4, 4, 3, 204))
+    crack = np.clip((1 - smooth(0, 0.035, e1)) * smooth(0.36, 0.5, fbm(u, v, 5, 5, 3, 205)) + (1 - smooth(0, 0.04, e2)) * 0.6 * part, 0, 1)
+    broad = fbm(u, v, 5, 6, 6, 206, 0.55)
+    plates = np.floor(broad * 9) / 9
+    crystal = noise(u, v, 150, 150, 207) * 0.5 + noise(u, v, 90, 90, 208) * 0.5
+    height = np.clip(0.5 + (id1 - 0.5) * 0.3 + (id2 - 0.5) * 0.14 * part + (plates - 0.5) * 0.5 + (broad - 0.5) * 0.35 - crack * 0.25 + (crystal - 0.5) * 0.07, 0, 1)
+    cavity = np.clip(0.5 + (height - blur(height, 8)) * 2.6, 0, 1)
+    tone = 0.56 + (cavity - 0.5) * 0.5 + (broad - 0.5) * 0.24 + (id1 - 0.5) * 0.1 - crack * 0.2
+    tone += (smooth(0.62, 0.74, crystal) - smooth(0.4, 0.28, crystal)) * 0.1
+    run = noise(u, v, 40, 3, 209) * 0.6 + noise(u, v, 90, 5, 210) * 0.4  # lefolyó víz nyoma
+    tone *= 0.88 + run * 0.24
+    warm = (fbm(u, v, 5, 5, 4, 211) - 0.5) * 0.14
+    return grey(tone, warm), height, 0.045, 0.82 + (0.5 - cavity) * 0.2
+
+
+def granite_bands():
+    """A hegyek színsora alulról felfelé: hullámverte sötét sáv, barnás, majd szürke gránit."""
+    h, r = 1024, np.random.default_rng(12)
+    stops = [(0, (40, 42, 48)), (0.03, (56, 58, 64)), (0.1, (80, 82, 90)), (0.3, (84, 88, 98)), (0.5, (74, 79, 92)), (0.75, (90, 94, 107)), (1, (76, 82, 96))]
+    at = np.linspace(0, 1, h)
+    rows = np.stack([np.interp(at, [s[0] for s in stops], [s[1][k] / 255 for s in stops]) for k in range(3)], -1)
+    fine = np.interp(np.arange(h), np.arange(0, h + 16, 16), r.random(h // 16 + 1))
+    rows *= (0.94 + fine * 0.12)[:, None]
+    save('granit-retegek.jpg', np.repeat(rows[::-1, None], 8, 1), 92)
+
+
+def grass():
+    """Őszbe hajló, szélfútta fű: egymásra dőlő szálak."""
+    n, s, r = 512, 2, np.random.default_rng(221)
+    size = n * s
+    tones = [(118, 124, 52), (150, 142, 66), (96, 112, 48), (172, 156, 84), (132, 128, 58), (84, 100, 46), (160, 128, 66)]
+    blades = []
+    for i in range(5200):
+        depth = i / 5200
+        a = -0.9 + (r.random() - 0.5) * 1.5
+        length = (16 + r.random() * 30) * s
+        x, y, w = r.random() * size, r.random() * size, 1.4 + r.random() * 2.2
+        cs, sn = np.cos(a) * length, np.sin(a) * length
+        bend = (r.random() - 0.5) * 0.4
+        pts = [(x - sn / length * w, y + cs / length * w), (x + cs * 0.5 - sn * bend, y + sn * 0.5 + cs * bend), (x + cs, y + sn), (x + sn / length * w, y - cs / length * w)]
+        blades.append((pts, np.array(tones[r.integers(len(tones))]) * (0.42 + depth * 0.66), depth))
+
+    def paint(pick, base):
+        def run(d):
+            d.rectangle((0, 0, size * 3, size * 3), fill=base)
+            for pts, tone, depth in blades:
+                for ox in (0, 1, 2):
+                    for oy in (0, 1, 2):
+                        d.polygon([(p[0] + ox * size, p[1] + oy * size) for p in pts], fill=pick(tone, depth))
+        return np.asarray(wrapped(size, run).resize((n, n), Image.LANCZOS)) / 255
+    color = paint(lambda t, d: tuple(int(c) for c in t), (46, 48, 26))
+    height = paint(lambda t, d: (int(50 + d * 190),) * 3, (20,) * 3)[..., 0]
+    u, v = grid(n)
+    color *= (0.78 + fbm(u, v, 5, 5, 4, 222) * 0.44)[..., None]
+    return color, height, 0.02, np.full(u.shape, 0.93)
+
+
+def pebbles():
+    """Tengerparti kavics és kagylótörmelék világos homokban."""
+    u, v = grid(512)
+    bend = (fbm(u, v, 8, 8, 3, 231) - 0.5) * 0.06
+    f1, e1, id1 = cells((u + bend) % 1, v, 13, 13, 232)
+    f2, e2, id2 = cells(u, (v + bend) % 1, 30, 30, 233)
+    big = smooth(0.03, 0.2, e1) * (id1 > 0.42)
+    small = smooth(0.02, 0.2, e2) * (1 - big)
+    height = np.clip(big * (0.55 + (1 - f1) * 0.35) + small * (0.25 + (1 - f2) * 0.2) + noise(u, v, 120, 120, 234) * 0.05, 0, 1)
+    tone = np.where(big > 0.5, 0.42 + id1 * 0.4, 0.5 + id2 * 0.3) * (0.62 + height * 0.5)
+    color = grey(tone, 0.05 + (id2 - 0.5) * 0.12)
+    return color, height, 0.028, 0.86 - big * 0.22
+
+
+def ripples():
+    """Vízfodor: R, G = dőlés, B = hullámmagasság a habhoz és a mélységhez."""
+    u, v = grid(512)
+    a = fbm((u + (fbm(u, v, 3, 3, 3, 241) - 0.5) * 0.12) % 1, v, 6, 9, 5, 242, 0.55)
+    ridge = 1 - np.abs(fbm(u, v, 7, 8, 5, 243, 0.55) - 0.5) * 2.6
+    height = np.clip(a * 0.55 + ridge * 0.45, 0, 1)
+    nx, ny = normal(blur(height, 1), 0.045)
+    save('viz-normal.jpg', np.stack([nx, ny, height], -1), 82)
+
+
+def boards(count, seed, wear=0.5, gap=0.035, cross=True):
+    """Deszkák egymás mellett (u irányban), a szálirány v. Szegfejekkel, csomókkal."""
+    n = 512
+    u, v = grid(n)
+    r = np.random.default_rng(seed)
+    k = np.floor(u * count).astype(int)
+    inside = u * count - k
+    shift, tone = r.random(count)[k], r.random(count)[k]
+    along = (v + shift) % 1
+    warp = (fbm(u, along, 6, 3, 3, seed + 1) - 0.5) * 0.05
+    grain = noise((u + warp) % 1, along, 96, 4, seed + 2) * 0.55 + noise((u + warp * 0.5) % 1, along, 190, 6, seed + 3) * 0.45
+    f, _, ident = cells(u, along, count, 5, seed + 4, 0.6)
+    knot = smooth(0.2, 0.05, f) * (ident > 0.86) * 0.7
+    seam = 1 - smooth(gap * 0.4, gap, np.minimum(inside, 1 - inside))
+    crack = smooth(0.7, 0.8, noise(u, along, 60, 3, seed + 5)) * wear
+    nails = np.zeros(u.shape)
+    if cross:
+        nails = smooth(0.012, 0.007, np.hypot((np.abs(inside - 0.5) - 0.28) / count, (np.abs((v * 2) % 1 - 0.5)) / 2))
+    round_ = 1 - (np.abs(inside - 0.5) * 2) ** 6 * 0.3
+    height = np.clip((0.6 + (grain - 0.5) * 0.36 * (0.5 + wear) - knot * 0.1 - crack * 0.18) * round_ - seam * 0.55 - nails * 0.1, 0, 1)
+    light = 0.62 + (tone - 0.5) * 0.22 + (grain - 0.5) * 0.42 * (0.4 + wear) - knot * 0.2 - crack * 0.22
+    light = light * (1 - seam * 0.75) * (1 - nails * 0.5)
+    return grey(light, 0.02 + (tone - 0.5) * 0.05), height, 0.022, 0.8 + (0.5 - grain) * 0.2
+
+
+def siding():
+    """Festett, álló deszkafal takarólécekkel; helyenként lekopott festék."""
+    n = 512
+    u, v = grid(n)
+    count = 6
+    k = np.floor(u * count).astype(int)
+    inside = u * count - k
+    batten = smooth(0.17, 0.14, np.abs(inside - 0.5))
+    lip = smooth(0.2, 0.17, np.abs(inside - 0.5)) - batten
+    grain = noise(u, v, 110, 5, 251) * 0.6 + noise(u, v, 60, 3, 252) * 0.4
+    worn = smooth(0.6, 0.74, fbm(u, v, 14, 4, 5, 253)) * smooth(0.4, 0.62, grain)
+    tone = np.random.default_rng(254).random(count)[k]
+    light = 0.66 + (tone - 0.5) * 0.08 + (grain - 0.5) * 0.14 + batten * 0.05 - lip * 0.24
+    color = mix(grey(light), grey(0.5 + grain * 0.3), worn * 0.5)
+    height = np.clip(0.35 + batten * 0.4 + (grain - 0.5) * 0.12 - worn * 0.06, 0, 1)
+    return color, height, 0.02, 0.72 + worn * 0.2
+
+
+def slate():
+    """Palatető: egymásra lapolt, szabálytalan lapok, kis zuzmóval."""
+    u, v = grid(512)
+    rows, cols = 10, 8
+    row = np.floor(v * rows).astype(int)
+    x = u * cols + (row % 2) * 0.5
+    col = np.floor(x).astype(int) % cols
+    r = np.random.default_rng(261)
+    tone, cut = r.random((rows, cols))[row, col], r.random((rows, cols))[row, col[::-1]] * 0.12
+    iy, ix = v * rows - row, x - np.floor(x)
+    seam = np.clip((1 - smooth(0.0, 0.05, np.minimum(ix, 1 - ix))) + (1 - smooth(cut, cut + 0.09, iy)), 0, 1)
+    rough = fbm(u, v, 24, 24, 4, 262)
+    height = np.clip(0.75 - iy * 0.4 - seam * 0.35 + (rough - 0.5) * 0.18, 0, 1)
+    light = 0.5 + (tone - 0.5) * 0.24 + (rough - 0.5) * 0.3 - seam * 0.3
+    lichen = smooth(0.62, 0.72, fbm(u, v, 9, 9, 4, 263))
+    return mix(grey(light, -0.03), np.stack([0.62 + rough * 0.2, 0.6 + rough * 0.2, 0.36 + rough * 0.1], -1), lichen * 0.55), height, 0.028, 0.8 + (rough - 0.5) * 0.2
+
+
+def masonry():
+    """Rakpart: faragott kőtömbök habarccsal."""
+    u, v = grid(512)
+    bend = (fbm(u, v, 7, 7, 4, 271) - 0.5) * 0.03
+    vv, uu = (v + bend) % 1, (u + bend) % 1
+    rows = 5
+    row = np.floor(vv * rows).astype(int)
+    x = uu * 4 + (row % 2) * 0.5 + np.random.default_rng(272).random(rows)[row] * 0.2
+    ix, iy = x - np.floor(x), vv * rows - row
+    tone = np.random.default_rng(273).random((rows, 5))[row, np.floor(x).astype(int) % 4]
+    edge = np.minimum(np.minimum(ix, 1 - ix) * 1.25, np.minimum(iy, 1 - iy))
+    seam = 1 - smooth(0.02, 0.08, edge)
+    rough = fbm(u, v, 16, 16, 5, 274, 0.6)
+    height = np.clip(0.6 + (rough - 0.5) * 0.6 - seam * 0.4 + (tone - 0.5) * 0.12, 0, 1)
+    light = 0.58 + (tone - 0.5) * 0.24 + (rough - 0.5) * 0.36 - seam * 0.16
+    return grey(light, 0.02), height, 0.035, 0.88 - rough * 0.1
+
+
+def timber():
+    """Kerek rönk, gerenda: hosszanti erezet és repedések, fuga nélkül."""
+    u, v = grid(512)
+    warp = (fbm(u, v, 5, 3, 4, 281) - 0.5) * 0.07
+    grain = noise((u + warp) % 1, v, 60, 3, 282) * 0.5 + noise((u + warp) % 1, v, 140, 5, 283) * 0.5
+    crack = smooth(0.66, 0.76, noise((u + warp) % 1, v, 26, 2, 284))
+    height = np.clip(0.6 + (grain - 0.5) * 0.5 - crack * 0.35, 0, 1)
+    return grey(0.62 + (grain - 0.5) * 0.44 - crack * 0.26 + (fbm(u, v, 4, 4, 3, 285) - 0.5) * 0.2, 0.03), height, 0.022, np.full(u.shape, 0.84)
+
+
+def netting():
+    """Halászháló és kötél: ferde rács, a szemek közt sötét árnyék."""
+    u, v = grid(512)
+    a, b = ((u + v) * 14) % 1, ((u - v) * 14) % 1
+    cord = np.maximum(smooth(0.2, 0.1, np.abs(a - 0.5)), smooth(0.2, 0.1, np.abs(b - 0.5)))
+    knot = smooth(0.3, 0.2, np.hypot(a - 0.5, b - 0.5))
+    twist = 0.5 + 0.5 * np.sin((u * 3 + v) * 2 * np.pi * 60)
+    height = np.clip(cord * 0.6 + knot * 0.35 + twist * cord * 0.1, 0, 1)
+    return grey(0.2 + height * 0.62 + (fbm(u, v, 6, 6, 4, 291) - 0.5) * 0.2, 0.03), height, 0.02, np.full(u.shape, 0.92)
+
+
+def tepui():
     rock()
     grain()
     strata()
     macro()
     for name, make in (('avar', litter), ('moha', moss), ('sar', mud), ('ko', stone), ('osveny', trail)):
-        color, height, strength, rough = make()
-        save(f'{name}-szin.jpg', color, 80)
-        nx, ny = normal(height, strength)
-        save(f'{name}-normal.jpg', np.stack([nx, ny, np.clip(rough, 0, 1)], -1), 78)
-    total = sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT))
+        pair(name, make())
+
+
+def lofoten():
+    pair('granit', granite(), (78, 78))
+    granite_bands()
+    pair('fu', grass(), (76, 72))
+    pair('kavics', pebbles(), (78, 76))
+    ripples()
+    # 0 deszka, 1 festett fal, 2 pala, 3 kőfal, 4 rönk, 5 háló
+    sheet([lambda: boards(5, 301), siding, slate, masonry, timber, netting], (76, 74))
+
+
+if __name__ == '__main__':
+    groups = {'tepui': tepui, 'lofoten': lofoten}
+    for folder in sys.argv[1:] or groups:
+        groups[folder]()
+    total = sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(OUT) for f in files)
     print(f'összesen {total / 1048576:.2f} MB')

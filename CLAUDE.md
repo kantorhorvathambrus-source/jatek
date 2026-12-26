@@ -11,7 +11,8 @@ fejlesztő: magyarul válaszolj, az új fogalmakat egy mondatban magyarázd el.
 - Tepui grafikai fázisok (csak a látvány változhat, irányítás, fizika, útvonal és ütközés nem):
   - [x] 1. sziklák, talaj, teljesítménytartalék, telefonos visszajelzésre vár
   - [ ] később, külön kérésre: hydraulic erosion, új ég, image based lighting, víz, fénysugarak
-- [ ] 3b. Lofoten-szerű szigetek, 3c. óriás játszóház: csak külön kérésre szabad elkezdeni
+- [x] 3b. Lofoten-szigetek (`js/worlds/lofoten.js`), telefonos visszajelzésre vár
+- [ ] 3c. óriás játszóház
 - [ ] 4. lépés: világválasztó, legjobb idők, memória-ellenőrzés
 
 Külön fázisban jön, addig ne kerüljön bele: hydraulic erosion, Rayleigh scattering, image based
@@ -28,7 +29,7 @@ deploy preview-t.
 - Cél 60 fps, minimum 30. Pixel ratio max. 2, ismétlődő elem InstancedMesh. A tepuin legfeljebb
   300 ezer háromszög és 110 draw call az egész útvonalon.
 - Minden útvonal relatív (`import.meta.url`), mert a játék GitHub Pagesen a `/jatek/` almappából fut.
-- Az `assets/` textúrái együtt legfeljebb 4 MB (most 1,7 MB).
+- Az `assets/` textúrái együtt legfeljebb 4 MB (most 3,2 MB).
 - Csak azt mondd késznek, amit böngészőben, telefonméretben kipróbáltál.
 
 ## Irányítás
@@ -61,17 +62,25 @@ deploy preview-t.
 - `js/world.js` pályalista (`WORLDS`), kapuk, tárgyak, mentés checkpointnál, felszabadítás
 - `js/obstacles.js` akadályépítő: `box`, `ramp`, `cylinder`, `mover`, `spinner`, `deco`
 - `js/quality.js` automatikus minőség: ha az fps 3 mp átlagában 40 alatti, egy szinttel lejjebb lép
-- `js/gfx/` közös grafikai eszközök: zaj, geometria-összevonás, kódból generált textúrák
+- `js/gfx/` közös grafika, minden világ ezt használja, csak a beállításai térnek el. Új effekt ide kerüljön:
+  - `light.js` (`Atmosphere`: nap, környezeti fény, köd, árnyék), `sky.js` ég
+  - `materials.js` szikla, talaj, ösvény, hó; `surfaces.js` fa, festék, műanyag és más épített anyagok
+    egyetlen rétegzett textúrából; `kit.js` tárgyépítő ehhez
+  - `water.js` vízesés és tenger, `splash.js` csobbanás, `terrain.js` domborzat, `rock.js` sziklák
+  - `plants.js`, `impostor.js` növények és LOD, `path.js` ösvény és jelzőfény, `gate.js` kapu
+  - `geo.js`, `noise.js`, `textures.js` segédeszközök
 - `js/ui.js`, `js/storage.js` magyar felület, legjobb idő
+- `js/reach.js` ugrás, repülés és trambulin mérete a config értékeiből; az új pályák rései ebből jönnek
+- `js/course.js` útvonalépítő: sorról sorra leírt darabok, ebből lesz az ütközés, a látvány és a `ROUTE`
 - `js/worlds/*.js` egy fájl = egy pálya
 - `js/worlds/tepui/` a tepuis pálya részei: `layout.js` (alaprajz, útvonal, akadályok helye, látvány
-  nélkül), `rock.js` (falak, tetők, sziklalapok hálója), `materials.js` (szikla, talaj és ösvény
-  shadere), `plants.js` (növényfajok, LOD), `impostor.js` (távoli fák képe), `water.js` (vízesés, köd,
-  pára), `sky.js` (ég, napirány), `props.js` (hidak, törzsek, ösvény, fényvirágok, kapuk), `shots.js`
-  (rögzített kameraállások)
-- `assets/tepui/*.jpg` textúrák, ezeket a `tools/texturak.py` készíti (numpy és pillow kell hozzá,
-  csak a minták módosításakor kell futtatni)
-- `tools/kepek.cjs` összehasonlító képek és mérés, `docs/kepek/` a képek fázisonként
+  nélkül), `look.js` (beállítások a közös grafikához), `props.js` (hidak, törzsek, fényvirágok, kapuk),
+  `shots.js` (rögzített kameraállások)
+- `js/worlds/lofoten/` ugyanígy, külön `settings.js` (színek, fény, tenger) és `look.js` (hegyek)
+- `assets/kozos/` több világ textúrái, `assets/<világ>/` a sajátjai. A `tools/texturak.py` készíti őket
+  (numpy és pillow kell hozzá, csak a minták módosításakor kell futtatni)
+- `tools/kepek.cjs` képek, teljesítmény és letöltés mérése, `tools/robot.cjs` végigjátszó robot,
+  `docs/kepek/` a képek fázisonként és világonként
 
 Irány: `yaw = 0` a -Z felé néz, a pozitív yaw balra fordít. Mértékegység: méter.
 
@@ -87,14 +96,14 @@ Irány: `yaw = 0` a -Z felé néz, a pozitív yaw balra fordít. Mértékegység
 - elhagyható: `render(view, camera, now)` képkockánkénti látvány, `setQuality(level)` a
   `CONFIG.quality.levels` egy eleme szerint
 
-Az `init` további, elhagyható mezői: `fallDepth` (a `killY` helyett: ennyivel a legutóbbi talaj alatt
-számít esésnek), `toneMapping`, `exposure`, `shadows`, `cameraFar`, `ownLights`, `createGate`,
+Az `init` további, elhagyható mezői: `fallDepth` (ennyivel a legutóbbi talaj alatt is esésnek
+számít, a `killY` mellett vagy helyette), `toneMapping`, `exposure`, `shadows`, `cameraFar`, `ownLights`, `createGate`,
 `pickup`, `vista` (ebbe az irányba fordul a kamera célba érés után).
 
 ### Tepui: mért értékek
 - Robottal végigjátszva kb. 71 mp. A kötelező repülős rés 20 m, 40% energiából megvan.
 - Az útvonalon legfeljebb 196 ezer háromszög és 100 draw call a legjobb minőségen, 167 ezer és 82 a
-  leggyengébben (`node tools/kepek.cjs meres`). Új elemnél mérd újra.
+  leggyengébben (`node tools/kepek.cjs tepui meres`). Új elemnél mérd újra.
 - Teljes letöltés 4,1 MB, ebből a Three.js 2,2 MB, a textúrák 1,7 MB (tömörítés nélkül számolva).
 - A shaderek képpontonként drágábbak a korábbinál: valódi telefonon még nem mértük.
 
@@ -111,6 +120,14 @@ számít esésnek), `toneMapping`, `exposure`, `shadows`, `cameraFar`, `ownLight
 - Rajzolási sorrend: növény és figura, talaj, szikla, ég. Így a takart, drága részek kimaradnak.
 - Az útvonalat a `layout.js` `ROUTE` pontjai adják: ehhez igazodik az ösvény és a növényzet is.
 
+### Lofoten: mért értékek
+- Robottal 67,5 mp, a rövidítéssel 64,1 mp. A fjord 22,4 m (`FLIGHT_GAP`), 40% energiából megvan.
+- Legfeljebb 227 ezer háromszög és 85 draw call a legjobb minőségen, 164 ezer és 75 a leggyengébben.
+- Teljes letöltés 4,4 MB, ebből a textúrák 2,0 MB.
+- Rejtett rövidítés: a nyitott csónakházon át (`BOATHOUSE`), a kerülő móló helyett.
+- A tenger y = 0. A csónakok teste csak le-föl mozog, a dülöngélésük látvány.
+- A hegyek (`landHeight`) nem ütköznek, csak a szigetek teteje és az épített elemek.
+
 ## Futtatás
 - `python3 -m http.server 8000` (Windowson `py -m http.server 8000`), majd http://localhost:8000.
   Fájlból megnyitva nem megy, mert az ES module-okhoz webszerver kell.
@@ -119,8 +136,8 @@ számít esésnek), `toneMapping`, `exposure`, `shadows`, `cameraFar`, `ownLight
 - `?debug=1` fps, draw call, háromszögek, minőségi szint, utolsó gesztus, energiatöltő gomb, és a
   konzolból elérhető `window.game` (`game.step(n)` n fizikai lépést futtat kirajzolás nélkül).
 - `?quality=0`..`3` rögzített minőség (0 a legszebb), ilyenkor nincs automatikus váltás.
-- `?shot=1..6` rögzített kameraállás kijelzők nélkül: rajt, dzsungel, sziklapárkány, indahíd, hegytető,
-  cél. Minden grafikai fázis előtt és után készíts róluk képet. A számaikat ne változtasd.
+- `?world=NEV&shot=1..6` rögzített kameraállás kijelzők nélkül, minden világhoz (`shots.js`).
+  Minden grafikai fázis előtt és után készíts róluk képet. A számaikat ne változtasd.
 
 ## Ismert hiba
 - Véletlenszerű vezetésnél a kamera a képkockák kb. 0,1%-ában falba kerül az 1. checkpointnál és a

@@ -1,50 +1,38 @@
 import * as THREE from 'three';
-import { ribbon, mergeGeometries } from '../../gfx/geo.js';
-import { waterTexture, mistTexture, puffTexture } from '../../gfx/textures.js';
-import { noise, rng, smoothstep } from '../../gfx/noise.js';
-import { TEPUIS, byId, rim, FALL_LEDGE, CANYON } from './layout.js';
+import { ribbon, mergeGeometries } from './geo.js';
+import { waterTexture, mistTexture, puffTexture } from './textures.js';
+import { noise, rng, smoothstep } from './noise.js';
 
-// phi: a hegy melyik oldalán, out: a faltól mért távolság
-export const FALLS = [
-  { t: byId('Urias'), phi: 2.13, width: 15, out: 7, puffs: 16, size: 24 },
-  { t: byId('Urias'), phi: 1.83, width: 6, out: 6, puffs: 6, size: 15 },
-  { t: byId('Eszak'), phi: 1.3, width: 9, out: 6, puffs: 7, size: 20 },
-  { t: byId('A'), phi: FALL_LEDGE.phi - 0.06, width: 8, out: 6.2, puffs: 9, size: 7 },
-  { t: byId('Nyugat'), phi: 0.1, width: 9, out: 7, puffs: 5, size: 20 },
-];
-
-export class Water {
-  constructor(root) {
-    const tex = waterTexture();
+// Vízesések, patak és pára. A pálya adatai az "o" objektumban jönnek:
+//   falls: [{ t: hegy, phi: melyik oldalán, width, out: a faltól mért távolság, puffs, size }]
+//   mist:  hegyek, amelyek lábát ködsáv veszi körül; rim(t, phi): a perem sugara
+//   stream: ribbon-sorok a patakhoz (elhagyható)
+export class Waterfalls {
+  constructor(root, { falls, mist, rim, stream }) {
+    const around = aroundRim(rim), tex = waterTexture();
     // Két, eltérő sebességű vízréteg egymáson: ettől él a vízesés.
     this.layers = [[1.0, 0.95, 0.55], [1.7, 0.6, 1.1]].map(([scale, opacity, speed], i) => {
       const map = i ? tex.clone() : tex;
       map.needsUpdate = true;
       const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity });
-      const mesh = new THREE.Mesh(mergeGeometries(FALLS.map((f) => sheet(f, scale, i * 0.35))), mat);
+      const mesh = new THREE.Mesh(mergeGeometries(falls.map((f) => sheet(f, scale, i * 0.35, around))), mat);
       mesh.renderOrder = 2 + i;
       root.add(mesh);
       return { map, speed };
     });
 
-    // patak a dzsungel medrében
-    const rows = [];
-    for (let x = -50; x <= 60; x += 5) {
-      const z = CANYON.z + 0.6 - noise(x * 0.25, 3) * 1.2;
-      rows.push([-1, 1].map((s) => ({ x, y: -5.6, z: z + s * 4.6, u: s * 0.4, v: x / 14, a: 1 })));
-    }
-    root.add(new THREE.Mesh(ribbon(rows, 0x5fa9a3), new THREE.MeshBasicMaterial({ map: tex, vertexColors: true, transparent: true, side: THREE.DoubleSide })));
+    if (stream) root.add(new THREE.Mesh(ribbon(stream, 0x5fa9a3), new THREE.MeshBasicMaterial({ map: tex, vertexColors: true, transparent: true, side: THREE.DoubleSide })));
 
     // ködsávok a hegyek lábánál
     this.mist = mistTexture();
     const mistMat = new THREE.MeshBasicMaterial({ map: this.mist, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh(mergeGeometries(TEPUIS.filter((t) => t.id !== 'Amag').map(mistBand)), mistMat);
+    const mesh = new THREE.Mesh(mergeGeometries(mist.map((t) => mistBand(t, rim))), mistMat);
     mesh.renderOrder = 1;
     root.add(mesh);
 
     // párafelhők a vízesések alján
     const rand = rng(4);
-    this.puffs = FALLS.flatMap((f) => Array.from({ length: f.puffs }, () => {
+    this.puffs = falls.flatMap((f) => Array.from({ length: f.puffs }, () => {
       const [x, z] = around(f, f.out + 2 + rand() * f.size * 0.4, (rand() - 0.5) * f.width * 1.9);
       return { x, z, y: bottomOf(f) + rand() * f.size * 0.5, size: f.size * (0.6 + rand() * 0.6), phase: rand() * 6.28, speed: 0.12 + rand() * 0.12 };
     }));
@@ -73,12 +61,12 @@ export class Water {
 }
 
 const bottomOf = (f) => f.t.base + (f.t.top - f.t.base) * (f.t.walk ? 0.12 : 0.17);
-function around({ t, phi }, out, side) {
+const aroundRim = (rim) => ({ t, phi }, out, side) => {
   const r = rim(t, phi) + out;
   return [t.x + Math.cos(phi) * r - Math.sin(phi) * side, t.z + Math.sin(phi) * r + Math.cos(phi) * side];
-}
+};
 
-function sheet(f, scale, shift) {
+function sheet(f, scale, shift, around) {
   const rows = [], top = f.t.top + 0.3, bottom = bottomOf(f), n = 18;
   const tile = f.t.walk ? 12 : 34;
   for (let i = -1; i <= n; i++) {
@@ -96,7 +84,7 @@ function sheet(f, scale, shift) {
   return ribbon(rows, 0xf6fbff);
 }
 
-function mistBand(t) {
+function mistBand(t, rim) {
   const big = !t.walk, rows = [], n = 28;
   const h = big ? 92 : 24, y0 = t.base + (big ? 6 : 4);
   const grow = t.r + (big ? t.r * 0.3 : 5);

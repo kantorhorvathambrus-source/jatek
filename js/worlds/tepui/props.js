@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { GeoBuilder, tube, ribbon, mergeGeometries, matrix } from '../../gfx/geo.js';
+import { trailRibbons, markerSpots, markers } from '../../gfx/path.js';
+import { gate } from '../../gfx/gate.js';
 import { noise, rng, smoothstep, lerp } from '../../gfx/noise.js';
-import { slab, boulder } from './rock.js';
+import { slab, boulder } from '../../gfx/rock.js';
 import {
   heightAt, LEDGES, LEDGE_WIDTH, FALL_LEDGE, BRIDGES, ROOTS, LOGS, LOG_BRIDGE, STEPS, JUNGLE, TOPS, GOAL, byId, rim,
 } from './layout.js';
@@ -174,34 +176,7 @@ export function plankMesh(material) {
 
 // Ösvény: homokszínű, lágy szélű szalag, amely követi a talajt.
 export function trailGeometry() {
-  const flat = [JUNGLE, TOPS.A, TOPS.B, TOPS.C, TOPS.S, TOPS.E, TOPS.D].flatMap((line) => {
-    let pts = line;
-    for (let k = 0; k < 2; k++) { // sarkok lekerekítése
-      const out = [pts[0]];
-      for (let i = 1; i < pts.length; i++) {
-        const [a, b] = [pts[i - 1], pts[i]];
-        out.push([lerp(a[0], b[0], 0.25), lerp(a[1], b[1], 0.25)], [lerp(a[0], b[0], 0.75), lerp(a[1], b[1], 0.75)]);
-      }
-      out.push(pts.at(-1));
-      pts = out;
-    }
-    const runs = [[]];
-    let along = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const [ax, az] = pts[i - 1], [bx, bz] = pts[i], len = Math.hypot(bx - ax, bz - az);
-      for (let d = 0; d < len; d += 0.8) {
-        const x = lerp(ax, bx, d / len), z = lerp(az, bz, d / len), nx = -(bz - az) / len, nz = (bx - ax) / len;
-        const row = [-1, -0.62, 0, 0.62, 1].map((s) => {
-          const w = 2.3 + (noise((along + d) * 0.4, s + 9) - 0.5) * 1.3, px = x + nx * s * w, pz = z + nz * s * w;
-          return { x: px, y: heightAt(px, pz) + 0.05, z: pz, u: s * 0.7, v: (along + d) / 3.4, a: Math.abs(s) === 1 ? 0 : 0.95 };
-        });
-        if (row.every((p) => p.y > -100)) runs.at(-1).push(row);
-        else if (runs.at(-1).length) runs.push([]);
-      }
-      along += len;
-    }
-    return runs.filter((r) => r.length > 1).map((r) => ribbon(r, 0xf0c184));
-  });
+  const flat = trailRibbons([JUNGLE, TOPS.A, TOPS.B, TOPS.C, TOPS.S, TOPS.E, TOPS.D], heightAt);
   // a sziklapárkányokon a lap dőlését követi
   const ledges = LEDGES.filter((l) => !l.wet).map((l) => {
     const cs = Math.cos(l.yaw), sn = Math.sin(l.yaw), rows = [];
@@ -219,21 +194,10 @@ export function trailGeometry() {
 
 // Fényvirágok az út két szélén: messziről is mutatják az irányt.
 export function lightFlowers() {
-  const spots = [];
-  const put = (x, y, z) => { if (y > -100) spots.push([x, y, z]); };
-  for (const line of [JUNGLE.slice(1), TOPS.A, TOPS.B, TOPS.C, TOPS.E, TOPS.D]) {
-    let k = 0;
-    for (let i = 1; i < line.length; i++) {
-      const [ax, az] = line[i - 1], [bx, bz] = line[i], len = Math.hypot(bx - ax, bz - az);
-      for (let d = 2; d < len; d += 4.2) for (const s of k++ % 2 ? [-1] : [1]) {
-        const x = lerp(ax, bx, d / len) - (bz - az) / len * s * 2.7, z = lerp(az, bz, d / len) + (bx - ax) / len * s * 2.7;
-        put(x, heightAt(x, z), z);
-      }
-    }
-  }
+  const spots = markerSpots([JUNGLE.slice(1), TOPS.A, TOPS.B, TOPS.C, TOPS.E, TOPS.D], heightAt);
   for (const l of LEDGES) for (const t of [-0.42, 0, 0.42]) { // a párkányok külső pereme
     const lx = LEDGE_WIDTH / 2 - 0.35, lz = t * l.len, cs = Math.cos(l.yaw), sn = Math.sin(l.yaw);
-    put(l.x + lx * cs + lz * sn, lerp(l.y0, l.y1, 0.5 - t), l.z - lx * sn + lz * cs);
+    spots.push([l.x + lx * cs + lz * sn, lerp(l.y0, l.y1, 0.5 - t), l.z - lx * sn + lz * cs]);
   }
   const b = new GeoBuilder();
   b.add(tube([[0, -0.1, 0, 0.03], [0.05, 0.3, 0, 0.025], [0, 0.55, 0, 0.02]], 4), { color: 0x4d7a35 });
@@ -241,18 +205,15 @@ export function lightFlowers() {
   for (let i = 0; i < 5; i++) b.add(new THREE.ConeGeometry(0.09, 0.3, 3), {
     matrix: matrix(Math.cos(i * 1.257) * 0.12, 0.52, Math.sin(i * 1.257) * 0.12, { roll: -Math.cos(i * 1.257) * 0.9, pitch: Math.sin(i * 1.257) * 0.9 }), color: (v, n, c) => c.setRGB(1.0, 0.22, 0.12),
   });
-  const rand = rng(17);
-  const mesh = new THREE.InstancedMesh(b.build(), new THREE.MeshBasicMaterial({ vertexColors: true }), spots.length);
-  spots.forEach(([x, y, z], i) => mesh.setMatrixAt(i, matrix(x, y, z, { yaw: rand() * 6.28, s: 0.9 + rand() * 0.5 })));
-  return mesh;
+  return markers(b.build(), spots);
 }
 
 // Kapu: két mohás kőoszlop, fölöttük virágzó indaív és halvány fénynyaláb.
 const GLOW = { start: [0.3, 0.9, 0.2], checkpoint: [1.9, 0.75, 0.08], goal: [1.9, 0.16, 0.5], done: [0.15, 1.0, 0.3] };
-export function createGate(gate, kind, materials) {
-  const root = new THREE.Group(), stone = new GeoBuilder(), glow = new GeoBuilder(), w = gate.width / 2;
+export function createGate(place, kind, materials) {
+  const stone = new GeoBuilder(), glow = new GeoBuilder(), w = place.width / 2;
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 4; i++) slab(stone, { x: s * w + (noise(i, s + 4) - 0.5) * 0.2, yaw: i * 0.5, w: 1.15 - i * 0.14, d: 1.1 - i * 0.12, h: 0.95, y0: 0.85 + i * 0.9, seed: i + s * 3 + gate.x, taper: 0.9 });
+    for (let i = 0; i < 4; i++) slab(stone, { x: s * w + (noise(i, s + 4) - 0.5) * 0.2, yaw: i * 0.5, w: 1.15 - i * 0.14, d: 1.1 - i * 0.12, h: 0.95, y0: 0.85 + i * 0.9, seed: i + s * 3 + place.x, taper: 0.9 });
     glow.add(new THREE.IcosahedronGeometry(0.28, 0), { matrix: matrix(s * w, 3.85, 0) });
   }
   const arc = Array.from({ length: 13 }, (_, i) => { const t = i / 12 * 2 - 1; return [t * w, 3.5 + (1 - t * t) * 1.5, Math.sin(i * 1.7) * 0.12, 0.13]; });
@@ -260,25 +221,5 @@ export function createGate(gate, kind, materials) {
   arc.forEach(([x, y, z], i) => { if (i % 2 && kind !== 'start') glow.add(new THREE.OctahedronGeometry(0.2), { matrix: matrix(x, y - 0.22, z, { sy: 1.5 }) }); });
   const pillar = materials.use(new THREE.Mesh(stone.build(), undefined), 'rock');
   pillar.castShadow = true;
-  const color = new THREE.Color(...GLOW[kind]);
-  const lamps = new THREE.Mesh(glow.build(), new THREE.MeshBasicMaterial({ color }));
-  root.add(pillar, lamps);
-  let beam;
-  if (kind !== 'start') {
-    const rows = [0, 0.4, 1].map((v) => Array.from({ length: 9 }, (_, i) => {
-      const s = i / 4 - 1;
-      return { x: s * w * 0.9, y: v * 34, z: 0, u: 0, v, a: (1 - s * s) ** 2 * (1 - v) * (kind === 'goal' ? 0.14 : 0.22) };
-    }));
-    beam = new THREE.Mesh(ribbon(rows), new THREE.MeshBasicMaterial({
-      color: color.clone().multiplyScalar(0.7), vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
-    }));
-    beam.renderOrder = 5;
-    root.add(beam);
-  }
-  root.position.set(gate.x, gate.y, gate.z);
-  root.rotation.y = gate.yaw;
-  return {
-    object: root,
-    setDone(done) { lamps.material.color.setRGB(...GLOW[done ? 'done' : kind]); if (beam) beam.visible = !done; },
-  };
+  return gate(place, kind, { frame: pillar, glow: glow.build(), colors: GLOW });
 }

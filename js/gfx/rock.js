@@ -1,9 +1,15 @@
 import * as THREE from 'three';
-import { noise, fbm, lerp, smoothstep, rng, clamp } from '../../gfx/noise.js';
-import { matrix, mergeGeometries } from '../../gfx/geo.js';
-import { rim, bump, distToPath, ROUTE, FALL_LEDGE, byId } from './layout.js';
-import { ROCK_SIZE } from './materials.js';
-import { FALLS } from './water.js';
+import { noise, fbm, lerp, smoothstep, rng, clamp } from './noise.js';
+import { matrix, mergeGeometries } from './geo.js';
+
+// A pálya adatai egy "site" objektumban jönnek, így minden világ ugyanezt a kódot használja:
+//   rim(t, phi)   a perem sugara az adott irányban
+//   bump(x, z)    a tető apró hullámzása
+//   clear(x, z)   távolság az útvonaltól: az út mellett a fal nem lóghat ki
+//   wide(big)     a színfoltok csempemérete (look.rock)
+//   falls(t)      vízesések a hegyen: [{ phi, width }]
+//   wet(t)        nedves sáv iránya (phi), vagy undefined
+//   spring(t)     nedves folt a tetőn: [x, z], vagy undefined
 
 // A sziklák színét a shader számolja (materials.js). Itt a színcsatorna maszk:
 // R = fény-árnyék, G = moha, B = nedvesség.
@@ -16,13 +22,13 @@ const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // Egy tepui fala: egymásra rakott, tömbökre tört padok, köztük mohás párkányok és
 // beugrók. A játszható hegyeken a fal legfeljebb 30 cm-rel lóg ki az ütközési
 // felületből (rim), beugrani viszont mélyebben is szabad.
-export function wallGeometry(t) {
+export function wallGeometry(t, site) {
   const rand = rng(t.seed * 101), big = !t.walk, height = t.top - t.base;
-  const { wide } = ROCK_SIZE[big ? 'cliff' : 'rock'];
+  const { rim, bump } = site, wide = site.wide(big), wetAt = site.wet?.(t);
   const around = Math.round(clamp(t.r * 6.28 / (big ? 3.4 : 1.25), t.tower ? 14 : 28, 210));
   const layers = Math.max(4, Math.round(height / (big ? 13 : 5.2)));
   const amp = big ? Math.min(t.r * 0.05, 4.4) : 0.95;
-  const falls = FALLS.filter((f) => f.t.id === t.id);
+  const falls = site.falls?.(t) ?? [];
   const length = Math.max(1, Math.round(t.r * 6.28 / wide)) * wide; // egész számú csempe: nincs illesztés
 
   // Oszloponkénti adatok
@@ -33,7 +39,7 @@ export function wallGeometry(t) {
     return {
       phi, x, z, r,
       calm: smoothstep(0, big ? 9 : 2, near), // a vízesés mögött sima a fal, hogy ne takarja
-      free: big ? 1 : smoothstep(4.5, 9, distToPath(ROUTE, t.x + Math.cos(phi) * r, t.z + Math.sin(phi) * r)),
+      free: big ? 1 : smoothstep(4.5, 9, site.clear(t.x + Math.cos(phi) * r, t.z + Math.sin(phi) * r)),
       // a teljes magasságon végigfutó támpillérek és hasadékok
       pillar: (noise(x * f + 90, z * f + 90) - 0.5) * 2,
       cleft: smoothstep(0.66, 0.8, noise(x * f * 1.7 + 200, z * f * 1.7 + 200)),
@@ -101,7 +107,7 @@ export function wallGeometry(t) {
         g.f < 0.2 && step > 0.15 ? 0.35 + step * 0.35 : 0,
         smoothstep(0.75, 0.95, down) * 0.95,
         smoothstep(0.58, 0.75, noise(c.x * 0.13 + 30, c.z * 0.13 + g.k + 30)) * 0.42);
-      const wet = t.id === 'A' ? 1 - smoothstep(0, 3, Math.abs(angle(c.phi - FALL_LEDGE.phi + 0.06)) * t.r - 4) : 0;
+      const wet = wetAt !== undefined ? 1 - smoothstep(0, 3, Math.abs(angle(c.phi - wetAt)) * t.r - 4) : 0;
       col.push(clamp(shade, 0.3, 1), clamp(moss), wet * 0.75);
       uv.push(i / around * length, clamp(down, 0.001, 1));
     }
@@ -168,32 +174,16 @@ export function cullWall(mesh, t, camera) {
   mesh.geometry.setDrawRange(from * column, count * column);
 }
 
-// Az óriáshegyek mellett magányosan álló, a faltól elvált kőtornyok.
-export function towersGeometry() {
-  const rand = rng(515), list = [];
-  for (const [id, spots] of [['Urias', [[2.75, 9], [1.42, 7.5], [1.27, 5.5]]], ['Eszak', [[1.95, 8], [0.72, 6.5]]], ['Kelet', [[2.5, 8], [1.75, 6]]], ['Nyugat', [[0.62, 7], [-0.35, 8]]]]) {
-    const t = byId(id);
-    for (const [phi, r] of spots) {
-      const d = rim(t, phi) + r * 1.3 + 3;
-      const g = wallGeometry({ tower: true, id: '', x: t.x + Math.cos(phi) * d, z: t.z + Math.sin(phi) * d, r, top: lerp(t.base, t.top, 0.5 + rand() * 0.28), base: t.base, seed: 60 + list.length });
-      g.setIndex(Array.from(g.index.array.slice(0, g.index.count / 2)));
-      list.push(g);
-    }
-  }
-  return mergeGeometries(list);
-}
-
 // A járható tető. Színcsatorna: R = sár, G = kő, B = moha (a talaj maszkja).
-export function capGeometry(t) {
+export function capGeometry(t, { rim, bump, spring }) {
   const around = Math.round(clamp(t.r * 6.28 / 1.25, 28, 210)); // a fal felső élével egyező pontok
   const rings = Math.max(4, Math.round(t.r / 2.6));
-  const pos = [], cols = [], index = [], A = byId('A'), f = FALL_LEDGE.phi - 0.06;
-  const spring = [A.x + Math.cos(f) * rim(A, f), A.z + Math.sin(f) * rim(A, f)]; // innen indul a vízesés
+  const pos = [], cols = [], index = [], from = spring?.(t);
   for (let j = 0; j <= rings; j++) for (let i = 0; i <= around; i++) {
     const phi = (i % around) / around * Math.PI * 2, r = rim(t, phi) * j / rings;
     const x = t.x + Math.cos(phi) * r, z = t.z + Math.sin(phi) * r;
     pos.push(x, t.top + bump(x, z), z);
-    const wet = t.id === 'A' ? 1 - smoothstep(4, 13, Math.hypot(x - spring[0], z - spring[1])) : 0;
+    const wet = from ? 1 - smoothstep(4, 13, Math.hypot(x - from[0], z - from[1])) : 0;
     const patch = fbm(x * 0.11 + 80, z * 0.11 + 80, 3);
     cols.push(
       Math.max(wet, smoothstep(0.6, 0.72, fbm(x * 0.09 + 20, z * 0.09 + 20, 3)) * 0.8),

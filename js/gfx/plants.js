@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { GeoBuilder, tube, matrix } from '../../gfx/geo.js';
-import { atlasUV } from '../../gfx/textures.js';
-import { noise, rng, smoothstep } from '../../gfx/noise.js';
+import { GeoBuilder, tube, matrix } from './geo.js';
+import { atlasUV } from './textures.js';
+import { noise, rng, smoothstep } from './noise.js';
 import { bakeImpostors, impostorMaterial, DITHER } from './impostor.js';
 
 // Növényfajok. Mindegyik egyetlen geometria, amelyet InstancedMesh sokszoroz.
@@ -222,7 +222,10 @@ const leafWind = /* glsl */`
 // távoli impostoroknak. Hogy ki melyikbe kerül, azt a kamera helye szerint válogatja szét,
 // és ami a képen kívül esik vagy takarásban van, az egyikbe sem.
 export class Plants {
-  constructor(root, atlas) {
+  // extra: a világ saját fajai { név: { geometry: () => geometria, lod } }
+  constructor(root, atlas, extra = {}) {
+    this.species = { ...SPECIES, ...Object.fromEntries(Object.entries(extra).map(([k, s]) => [k, s.geometry])) };
+    this.lods = { ...LOD, ...Object.fromEntries(Object.entries(extra).map(([k, s]) => [k, s.lod])) };
     this.root = root;
     this.atlas = atlas;
     this.time = { value: 0 };
@@ -245,8 +248,8 @@ export class Plants {
 
   build(renderer) {
     const rand = rng(99), geos = {};
-    for (const kind of Object.keys(SPECIES)) geos[kind] = SPECIES[kind]();
-    const far = Object.keys(LOD).filter((k) => LOD[k].impostor);
+    for (const kind of Object.keys(this.species)) if (this.lists[kind]) geos[kind] = this.species[kind]();
+    const far = Object.keys(geos).filter((k) => this.lods[k].impostor);
     this.baked = bakeImpostors(renderer, Object.fromEntries(far.map((k) => [k, geos[k]])), this.atlas);
 
     const instanced = (geometry, material, max) => {
@@ -260,7 +263,7 @@ export class Plants {
       return mesh;
     };
     this.kinds = Object.entries(this.lists).map(([kind, list]) => {
-      const lod = LOD[kind], g = geos[kind];
+      const lod = this.lods[kind], g = geos[kind];
       g.computeBoundingSphere();
       const n = list.length, data = { m: new Float32Array(n * 16), c: new Float32Array(n * 3), rank: new Float32Array(n), list };
       list.forEach((p, i) => { p.m.toArray(data.m, i * 16); data.c.set(p.tint, i * 3); data.rank[i] = rand(); });
@@ -274,7 +277,6 @@ export class Plants {
       const s = g.boundingSphere;
       return { kind, lod, mesh, data, n, center: s.center.y, radius: s.radius + Math.hypot(s.center.x, s.center.z), size: this.baked.sizes[kind] };
     });
-    for (const [kind, g] of Object.entries(geos)) if (!this.lists[kind]) g.dispose();
     this.lists = null;
 
     const total = this.kinds.reduce((sum, k) => sum + (k.lod.impostor ? k.n : 0), 0);

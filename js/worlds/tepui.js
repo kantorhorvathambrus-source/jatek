@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { GeoBuilder, matrix } from '../gfx/geo.js';
 import { barkTexture, foliageAtlas } from '../gfx/textures.js';
 import { fbm, rng, smoothstep, lerp } from '../gfx/noise.js';
-import { wallGeometry, capGeometry, towersGeometry, cullWall, slab } from './tepui/rock.js';
-import { Materials, loadTextures } from './tepui/materials.js';
-import { Plants, tint } from './tepui/plants.js';
-import { Water } from './tepui/water.js';
-import { createSky, SUN, HAZE } from './tepui/sky.js';
+import { wallGeometry, capGeometry, cullWall, slab } from '../gfx/rock.js';
+import { Materials, loadTextures } from '../gfx/materials.js';
+import { Plants, tint } from '../gfx/plants.js';
+import { Waterfalls } from '../gfx/water.js';
+import { Atmosphere } from '../gfx/light.js';
+import { AIR, MATERIALS, TEXTURES, WATER, SITE, towersGeometry } from './tepui/look.js';
 import { buildSolids, plankMesh, trailGeometry, lightFlowers, createGate } from './tepui/props.js';
 import { SHOTS, SHOT_TIME } from './tepui/shots.js';
 import * as L from './tepui/layout.js';
@@ -14,30 +15,17 @@ import * as L from './tepui/layout.js';
 // Tepui őserdő: dzsungelből induló pálya, amely hegytetőkön és indahidakon át
 // egy vízesésre néző kilátóig vezet.
 export function createWorld() {
-  let textures, materials, water, plants, sun, sky, physicsRef;
+  let textures, materials, water, plants, air, physicsRef;
   const walls = [], caps = [];
-  let time = 0;
-  const shared = { value: 0 };
 
   return {
     // A képek letöltése, még a pálya felépítése előtt.
-    async preload() { textures = await loadTextures(); },
+    async preload() { textures = await loadTextures(TEXTURES); },
 
     init({ root, obstacles, physics, renderer }) {
       physicsRef = physics;
-      sky = createSky(shared);
-      root.add(sky);
-
-      root.add(new THREE.HemisphereLight(0xc4d6ff, 0x9a8a62, 2.3));
-      sun = new THREE.DirectionalLight(0xffcf96, 3.6);
-      sun.castShadow = true;
-      Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, near: 1, far: 90 });
-      sun.shadow.mapSize.set(1024, 1024);
-      sun.shadow.bias = -0.0008;
-      sun.shadow.normalBias = 0.05;
-      root.add(sun, sun.target);
-
-      materials = new Materials(textures);
+      air = new Atmosphere(root, AIR);
+      materials = new Materials(textures, MATERIALS);
       const woodMat = new THREE.MeshLambertMaterial({ map: barkTexture(), vertexColors: true });
       const add = (geo, cast = false, receive = true) => {
         const m = new THREE.Mesh(geo, undefined);
@@ -48,8 +36,8 @@ export function createWorld() {
       const wood = (geo) => { add(geo, true).material = woodMat; };
 
       for (const t of L.TEPUIS) {
-        walls.push([materials.use(add(wallGeometry(t), false, !!t.walk), t.walk ? 'rock' : 'cliff'), t]);
-        if (t.walk) caps.push([materials.use(add(capGeometry(t)), 'ground'), t]); // az óriások teteje sosem látszik
+        walls.push([materials.use(add(wallGeometry(t, SITE), false, !!t.walk), t.walk ? 'rock' : 'cliff'), t]);
+        if (t.walk) caps.push([materials.use(add(capGeometry(t, SITE)), 'ground'), t]); // az óriások teteje sosem látszik
       }
       materials.use(add(towersGeometry(), false, false), 'cliff');
       // A közeli terep három darabban, hogy a hátunk mögötti ne rajzolódjon ki.
@@ -86,12 +74,12 @@ export function createWorld() {
       plants = new Plants(root, foliageAtlas());
       plant(plants, physics);
       plants.build(renderer);
-      water = new Water(root);
+      water = new Waterfalls(root, WATER);
 
       return {
         start: L.START, checkpoints: L.CHECKPOINTS, goal: L.GOAL, pickups: L.PICKUPS,
         fallDepth: 6, // ennyivel a legutóbbi talaj alatt számít esésnek
-        colors: { sky: HAZE, fogNear: 40, fogFar: 900 },
+        colors: air.colors,
         toneMapping: THREE.ACESFilmicToneMapping, exposure: 1.12, shadows: true, cameraFar: 1300,
         ownLights: true,
         shots: SHOTS, shotTime: SHOT_TIME,
@@ -101,38 +89,27 @@ export function createWorld() {
       };
     },
 
-    update(dt) { time += dt; },
+    update() {},
 
     // Csak látvány: árnyék a karakter körül, ég, víz, szél.
     render(view, camera, now) {
-      shared.value = plants.time.value = now / 1000;
-      sky.position.copy(camera.position);
+      plants.time.value = now / 1000;
+      air.render(view, camera, now, physicsRef);
       plants.cull(camera);
       for (const [mesh, t] of walls) cullWall(mesh, t, camera.position);
       for (const [mesh, t] of caps) mesh.visible = camera.position.y > t.top - 0.3; // alulról nem látszik
       water.render(now / 1000, camera);
-      const ground = physicsRef.supportAt(view.x, view.z, view.y + 0.5).y;
-      const y = ground > -Infinity ? Math.max(ground, view.y - 6) : view.y;
-      // Lépcsőzetes követés, hogy az árnyék széle ne remegjen.
-      const q = 0.5, x = Math.round((view.x - Math.sin(view.yaw) * 5) / q) * q, z = Math.round((view.z - Math.cos(view.yaw) * 5) / q) * q;
-      sun.target.position.set(x, Math.round(y / q) * q, z);
-      sun.position.copy(sun.target.position).addScaledVector(SUN, 45);
     },
 
     // level: { density, shadowSize, treeShadows, detail }; shadowSize = 0 esetén nincs árnyék
     setQuality(level) {
       materials.setDetail(level.detail);
       plants.setQuality(level.density, level.treeShadows);
-      sun.castShadow = level.shadowSize > 0;
-      if (level.shadowSize && sun.shadow.mapSize.x !== level.shadowSize) {
-        sun.shadow.mapSize.set(level.shadowSize, level.shadowSize);
-        sun.shadow.map?.dispose();
-        sun.shadow.map = null;
-      }
+      air.setQuality(level);
     },
 
     dispose() {
-      sun?.dispose();
+      air?.dispose();
       plants?.dispose();
       if (materials) materials.dispose();
       else for (const t of Object.values(textures ?? {})) t.dispose();
